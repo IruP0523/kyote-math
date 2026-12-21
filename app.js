@@ -303,7 +303,9 @@ async function openDoc(doc) {
   sizes.forEach((sz, i) => addPageEl(sz, i, inks[i] || []));
   layout();
   const pos = KV.get('scroll:' + docKey());
-  if (pos != null) requestAnimationFrame(() => { const v = $('#viewer'); v.scrollTop = pos * v.scrollHeight; });
+  requestAnimationFrame(() => { const v = $('#viewer');
+    if (isHoriz()) v.scrollLeft = pos != null && typeof pos === 'object' ? pos.h * v.scrollWidth : v.scrollWidth;
+    else if (pos != null) v.scrollTop = (typeof pos === 'object' ? pos.v : pos) * v.scrollHeight; });
 }
 
 function addPageEl(sz, i, strokes) {
@@ -322,11 +324,18 @@ function addPageEl(sz, i, strokes) {
   return page;
 }
 
+// 横並び（右から左へ。国語は縦書きなので既定で横並び）
+const horizKey = () => 'horiz:' + (S.info?.sub || '');
+function isHoriz() { return KV.get(horizKey(), S.info?.sub === 'koku'); }
+function updateHorizBtn() { const b = $('#btn-horiz'); if (b) b.textContent = isHoriz() ? '⇅ 縦並び' : '⇄ 横並び'; }
 function baseWidth() { const v = $('#viewer'); return Math.min(v.clientWidth - 16, 1100); }
 function layout() {
-  const bw = baseWidth();
+  const bw = baseWidth(); const hz = isHoriz(); const v = $('#viewer');
+  $('#pages').classList.toggle('horiz', hz); updateHorizBtn();
+  const bh = Math.max(200, v.clientHeight - 28);
   for (const p of S.pages) {
-    p.cssW = Math.round(bw * S.zoom); p.cssH = Math.round(p.cssW * p.h / p.w);
+    if (hz) { p.cssH = Math.round(bh * S.zoom); p.cssW = Math.round(p.cssH * p.w / p.h); p.div.style.order = S.pages.length - p.idx; }
+    else { p.cssW = Math.round(bw * S.zoom); p.cssH = Math.round(p.cssW * p.h / p.w); p.div.style.order = ''; }
     p.div.style.width = p.cssW + 'px'; p.div.style.height = p.cssH + 'px';
     if (p.rendered) { p.rendered = false; if (p.visible) renderPage(p); }
   }
@@ -338,7 +347,7 @@ const observer = new IntersectionObserver(entries => {
     p.visible = en.isIntersecting;
     if (en.isIntersecting) renderPage(p); else releasePage(p);
   }
-}, { root: document.getElementById('viewer'), rootMargin: '120% 0px' });
+}, { root: document.getElementById('viewer'), rootMargin: '120%' });
 
 function canvasScale(p) {
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -433,7 +442,7 @@ function saveAllInk() {
   for (const k of Object.keys(saveTimers)) { clearTimeout(saveTimers[k]); delete saveTimers[k]; }
   if (!S.examId) return;
   for (const p of S.pages) inkPut(`${docKey()}:${p.idx}`, p.strokes);
-  const v = $('#viewer'); if (v.scrollHeight) KV.set('scroll:' + docKey(), v.scrollTop / v.scrollHeight);
+  const v = $('#viewer'); if (v.scrollHeight && S.pages.length) KV.set('scroll:' + docKey(), isHoriz() ? { h: v.scrollLeft / v.scrollWidth } : v.scrollTop / v.scrollHeight);
 }
 
 let active = null;   // 描画中のストローク
@@ -1031,6 +1040,11 @@ function bind() {
   $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo;
   $('#zoom-in').onclick = () => setZoom(S.zoom * 1.25);
   $('#zoom-out').onclick = () => setZoom(S.zoom / 1.25);
+  $('#btn-horiz').onclick = () => {
+    const v = $('#viewer'); const was = isHoriz();
+    KV.set(horizKey(), !was); layout();
+    requestAnimationFrame(() => { if (!was) v.scrollLeft = v.scrollWidth; else v.scrollTop = 0; });
+  };
   $('#btn-addpage').onclick = () => {
     const k = 'extra:' + docKey(); KV.set(k, KV.get(k, 0) + 1);
     const base = S.pages[0] || { w: 595, h: 842 };
@@ -1038,8 +1052,9 @@ function bind() {
     layout(); p.div.scrollIntoView({ behavior: 'smooth' });
   };
   $('#btn-clear').onclick = () => {
-    const v = $('#viewer'); const mid = v.getBoundingClientRect().top + v.clientHeight / 2;
-    const p = S.pages.find(p => { const r = p.div.getBoundingClientRect(); return r.top <= mid && r.bottom >= mid; }) || S.pages[0];
+    const v = $('#viewer'); const vr = v.getBoundingClientRect(); const mx = vr.left + v.clientWidth / 2, my = vr.top + v.clientHeight / 2;
+    const p = S.pages.find(p => { const r = p.div.getBoundingClientRect(); return r.top <= my && r.bottom >= my && r.left <= mx && r.right >= mx; })
+      || S.pages.find(p => { const r = p.div.getBoundingClientRect(); return isHoriz() ? r.left <= mx && r.right >= mx : r.top <= my && r.bottom >= my; }) || S.pages[0];
     if (!p || !p.strokes.length) { toast('このページに書き込みはありません'); return; }
     if (!confirm(`${p.idx + 1}ページの書き込みを消しますか？（元に戻すで復元できます）`)) return;
     pushOp({ type: 'del', page: p.idx, strokes: p.strokes.slice() }); p.strokes = []; redrawInk(p); saveInk(p);

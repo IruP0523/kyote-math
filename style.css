@@ -287,3 +287,5 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 .ex-nav button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
 .ex-sec { border-top: 1px solid var(--line); padding-top: 4px; scroll-margin-top: 48px; }
 .ex-sec.on .ex-t { color: var(--red); }
+/* 横並び（右から左。国語の縦書き用） */
+.pages.horiz { flex-direction: row; align-items: center; width: max-content; min-width: 100%; justify-content: flex-end; padding: 12px 12px 12px; box-sizing: border-box; min-height: 100%; }
