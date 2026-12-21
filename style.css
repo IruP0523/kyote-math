@@ -141,6 +141,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .kp-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .kp-grid button { height: 44px; border: 0; border-radius: 10px; background: #fff; font-size: 20px; font-weight: 600; box-shadow: 0 1px 1px rgba(0,0,0,.12); }
 .kp-grid button.sub { font-size: 14px; background: #dde3ea; }
+.kp-grid button.wide { grid-column: span 2; }
 .kp-grid button:active { background: #cfd8e3; }
 
 /* ---------- modal ---------- */

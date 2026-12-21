@@ -753,7 +753,7 @@ function bind() {
     if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (!cur) return;
     const m = { Backspace: 'del', Delete: 'del', ArrowRight: 'next', ArrowLeft: 'prev', Enter: 'next', Escape: 'close', '−': '-' };
-    const k = m[e.key] || (/^[0-9abcd\-±]$/.test(e.key) ? e.key : null);
+    const k = m[e.key] || (/^[0-9a-h\-±]$/.test(e.key) ? e.key : null);
     if (k) { e.preventDefault(); typeKey(k); }
   });
   let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (S.examId) layout(); }, 200); });
