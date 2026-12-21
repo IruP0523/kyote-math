@@ -806,10 +806,11 @@ function closeSheet() { $('#sheet').classList.remove('open', 'kp'); $('#exam').c
 let recFilter = 'all';
 function fmtDate(t) { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
 /* ---- 記録のグラフ ---- */
-// 大問の呼び名（国語は分野名）。政経は新旧課程で大問が違うので分けて集計する
+// 大問の呼び名（国語は分野名）。政経・地理は新旧課程で大問が違うので分けて集計する
 function secLabel(sub, year, n) {
   if (sub === 'koku') return (year >= 2025 ? ['評論', '小説', '実用文', '古文', '漢文'] : ['評論', '小説', '古文', '漢文'])[n - 1] || `第${n}問`;
   if (sub === 'seikei') return `第${n}問（${year >= 2025 ? '公共，政経' : '旧課程'}）`;
+  if (sub === 'geo') return `第${n}問（${year >= 2025 ? '地理総合，探究' : '地理B'}）`;
   return `第${n}問`;
 }
 const chartDay = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
@@ -1008,15 +1009,17 @@ function bind() {
 }
 
 bind();
-// 以前のアプリの記録（data/seed_hist.js）を1度だけ取り込む。同じ日時の記録があれば追加しない
+// 以前のアプリの記録（data/seed_hist.js）を取り込む。rec.seed（追加した回の番号）ごとに1度だけ
 (function importSeed() {
-  const seed = window.SEED_HIST; if (!seed || KV.get('seed:v1')) return;
+  const seed = window.SEED_HIST; if (!seed) return;
+  const done = KV.get('seedVer', KV.get('seed:v1') ? 1 : 0); let top = done;
   for (const [id, recs] of Object.entries(seed)) {
+    const add = recs.filter(r => (r.seed || 1) > done); if (!add.length) continue;
     const h = KV.get('hist:' + id, []);
-    for (const r of recs) if (!h.some(x => x.date === r.date)) h.push(r);
+    for (const r of add) { top = Math.max(top, r.seed || 1); if (!h.some(x => x.date === r.date)) h.push(r); }
     h.sort((x, y) => x.date - y.date); KV.set('hist:' + id, h);
   }
-  KV.set('seed:v1', true);
+  KV.set('seedVer', top);
 })();
 renderHome();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
