@@ -103,7 +103,7 @@ function applyMeta(info) { const k = getKey(info.id); if (k?.meta) { const m = k
 /* ================= 状態 ================= */
 const S = {
   examId: null, info: null, doc: '問題', pdf: null, pages: [], zoom: KV.get('zoom', 1),
-  tool: 'pen', color: '#111111', width: 2.2, fingerDraw: KV.get('fingerDraw', true),
+  tool: 'pen', color: '#111111', width: 2.2, fingerDraw: false, // 指では書かない（ペン・マウスのみ）
   undo: [], redo: [], loadToken: 0,
 };
 
@@ -348,7 +348,7 @@ let gesture = null;  // 2本指ジェスチャー
 function canDraw(e) {
   if (gesture) return false;
   if (e.pointerType === 'pen' || e.pointerType === 'mouse') return true;
-  return S.fingerDraw && e.pointerType === 'touch' && e.isPrimary;
+  return false; // 指・手のひらでは書けない
 }
 function localPt(p, e) {
   // 座標はページ幅を1とした値で保存（拡大率に依存しない）
@@ -368,7 +368,6 @@ function attachInk(p) {
     const col = S.tool === 'hl' && S.color === '#111111' ? '#ffd400' : S.color;
     active = { page: p, id: e.pointerId, s: { id: strokeSeq++, t: S.tool, c: col, w: S.width, pts: [x, y, pr] } };
     if (S.tool === 'pen') { const ctx = inkCtx(p); ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0); }
-    if (e.pointerType === 'pen' && S.fingerDraw && !KV.get('penAuto')) { KV.set('penAuto', 1); setFingerMode(false); toast('ペンを検出：指はスクロール、ペンで書き込みにしました'); }
   });
   c.addEventListener('pointermove', e => {
     if (!active || active.id !== e.pointerId || active.page !== p) return;
@@ -698,11 +697,7 @@ async function importData(file) {
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
 
-function setFingerMode(on) {
-  S.fingerDraw = on; KV.set('fingerDraw', on);
-  const b = $('#btn-finger'); b.textContent = on ? '指でも書く' : 'ペンのみ'; b.classList.toggle('on', !on);
-  $('#viewer').classList.toggle('pen-only', !on);
-}
+function setFingerMode() { $('#viewer').classList.add('pen-only'); }
 
 function bind() {
   $('#btn-load').onclick = () => $('#file-input').click();
@@ -722,7 +717,6 @@ function bind() {
   $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo;
   $('#zoom-in').onclick = () => setZoom(S.zoom * 1.25);
   $('#zoom-out').onclick = () => setZoom(S.zoom / 1.25);
-  $('#btn-finger').onclick = () => { setFingerMode(!S.fingerDraw); toast(S.fingerDraw ? '指でも書けます（2本指でスクロール・拡大）' : 'ペンだけで書けます（指でスクロール）'); };
   $('#btn-addpage').onclick = () => {
     const k = 'extra:' + docKey(); KV.set(k, KV.get(k, 0) + 1);
     const base = S.pages[0] || { w: 595, h: 842 };
