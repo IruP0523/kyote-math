@@ -79,9 +79,13 @@ function examInfo(id) {
  *   ウエ 32 2  → ウ=3, エ=2 で2点（全部合って得点）
  *   正解の "-" はマイナス、"|" で別解、u=順不同、e=各記号ごとに部分点、if=…の記号が全部正解のときのみ得点 */
 function parseKey(text) {
-  const problems = []; let cur = null;
+  const problems = []; let cur = null, meta = null;
   for (let raw of text.split(/\r?\n/)) {
     const line = raw.replace(/#.*/, '').trim(); if (!line) continue;
+    if (line.startsWith('!')) { // 大問構成  !req=1,2 opt=3,4,5 choose=2
+      meta = {}; for (const kv of line.slice(1).split(/\s+/)) { const [k, v] = kv.split('='); meta[k] = k === 'choose' ? +v : v ? v.split(',').map(Number) : []; }
+      continue;
+    }
     const h = line.match(/^\[(\d+)\]/);
     if (h) { cur = { n: +h[1], items: [] }; problems.push(cur); continue; }
     if (!cur) continue;
@@ -90,10 +94,11 @@ function parseKey(text) {
     for (const f of flags) { if (f === 'u') item.u = item.s.slice(); else if (f.startsWith('u=')) item.u = [...f.slice(2)]; else if (f === 'e') item.e = true; else if (f.startsWith('if=')) item.cond = [...f.slice(3)]; }
     cur.items.push(item);
   }
-  return problems.length ? { problems } : null;
+  return problems.length ? { problems, meta } : null;
 }
 function keySource(id) { return KV.get('key:' + id) ?? (window.KEY_SRC || {})[id] ?? null; }
 function getKey(id) { const src = keySource(id); return src ? parseKey(src) : null; }
+function applyMeta(info) { const k = getKey(info.id); if (k?.meta) { const m = k.meta; if (m.req) info.req = m.req; info.opt = m.opt || []; info.choose = m.choose || 0; } return info; }
 
 /* ================= 状態 ================= */
 const S = {
@@ -152,7 +157,7 @@ async function importPdfFiles(files) {
 function show(id) { $$('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
 
 async function openExam(id) {
-  S.examId = id; S.info = examInfo(id);
+  S.examId = id; S.info = applyMeta(examInfo(id));
   $('#exam-title').textContent = S.info.title;
   show('exam');
   timer.load();
@@ -663,7 +668,7 @@ function openKeyEditor() {
   $('#key-save').onclick = () => {
     const t = $('#key-text').value; const k = parseKey(t);
     if (!k) { toast('キーを読み取れませんでした'); return; }
-    KV.set('key:' + S.examId, t); graded = null; closeModal(); renderSheet(); toast('解答キーを保存しました');
+    KV.set('key:' + S.examId, t); S.info = applyMeta(examInfo(S.examId)); graded = null; closeModal(); renderSheet(); toast('解答キーを保存しました');
   };
   const rs = $('#key-reset'); if (rs) rs.onclick = () => { KV.del('key:' + S.examId); graded = null; closeModal(); renderSheet(); toast('標準のキーに戻しました'); };
 }
