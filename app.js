@@ -202,16 +202,21 @@ function sparkline(vals) {
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--red)" stroke-width="2" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="var(--red)"/></svg>`;
 }
 
+// PDFは Blob ではなく ArrayBuffer のまま保存する。
+// iPad/iPhone の Safari では、IndexedDB に入れた Blob が再読み込み後に読めなくなることがあるため
 async function importPdfFiles(files) {
-  let ok = 0; const bad = [];
+  let ok = 0; const bad = [], fail = [];
+  if (navigator.storage?.persist) await navigator.storage.persist().catch(() => {});
   for (const f of files) {
     const p = parseFileName(f.name);
     if (!p) { bad.push(f.name); continue; }
-    const blob = new Blob([await f.arrayBuffer()], { type: 'application/pdf' });
-    await DB.put('pdf', `${p.id}_${p.doc}`, blob); ok++;
+    try { await DB.put('pdf', `${p.id}_${p.doc}`, await f.arrayBuffer()); ok++; }
+    catch (e) { fail.push(f.name); console.warn('PDF保存失敗', f.name, e); }
   }
-  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
-  toast(`${ok}件のPDFを保存しました` + (bad.length ? `（判別できない: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? '…' : ''}）` : ''));
+  let msg = `${ok}件のPDFを保存しました`;
+  if (bad.length) msg += `（判別できない: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? '…' : ''}）`;
+  if (fail.length) msg += `。${fail.length}件は容量不足などで保存できませんでした`;
+  toast(msg);
   renderHome();
   if (S.examId) openDoc(S.doc);
 }
@@ -236,8 +241,13 @@ function backHome() { saveAllInk(); timer.pause(); graded = null; S.examId = nul
 function docKey() { return `${S.examId}_${S.doc}`; }
 
 async function loadPdfData(doc) {
-  const blob = await DB.get('pdf', `${S.examId}_${doc}`).catch(() => null);
-  if (blob) return new Uint8Array(await blob.arrayBuffer());
+  const key = `${S.examId}_${doc}`;
+  const v = await DB.get('pdf', key).catch(() => null);
+  if (v instanceof ArrayBuffer) return new Uint8Array(v);
+  if (v) { // 以前の形式（Blob）。読めたら ArrayBuffer で保存し直す、読めなければ消して読み込み直してもらう
+    try { const buf = await v.arrayBuffer(); DB.put('pdf', key, buf).catch(() => {}); return new Uint8Array(buf); }
+    catch { await DB.del('pdf', key).catch(() => {}); toast('保存していたPDFが読めなくなっていました。お手数ですがもう一度読み込んでください'); }
+  }
   try { // リポジトリの pdf/ フォルダに置いた場合
     const r = await fetch('pdf/' + encodeURIComponent(S.info.fileName(doc)));
     if (r.ok && (r.headers.get('content-type') || '').includes('pdf')) return new Uint8Array(await r.arrayBuffer());
@@ -1010,6 +1020,7 @@ function bind() {
 
 bind();
 // 以前のアプリの記録（data/seed_hist.js）を取り込む。rec.seed（追加した回の番号）ごとに1度だけ
+if (navigator.storage?.persist) navigator.storage.persisted?.().then(p => p || navigator.storage.persist()).catch(() => {});
 (function importSeed() {
   const seed = window.SEED_HIST; if (!seed) return;
   const done = KV.get('seedVer', KV.get('seed:v1') ? 1 : 0); let top = done;
