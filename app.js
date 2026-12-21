@@ -79,6 +79,7 @@ const SUBJECTS = [
 const SUBJ = Object.fromEntries(SUBJECTS.map(x => [x.key, x]));
 const subjOfId = id => { const p = id.split('_')[0]; return SUBJ[p] ? p : (id.split('_')[1] === 'IA' ? 'IA' : 'IIB'); };
 
+const MX_IDS = ['2026_IA_本']; // 数学の解説がある回
 const loaded = {};
 function loadScript(src) {
   return loaded[src] ||= new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => { delete loaded[src]; rej(new Error(src)); }; document.head.appendChild(sc); });
@@ -201,7 +202,7 @@ async function renderHome() {
     const label = e.type === 'math' && e.subj !== 'IA' ? (e.subj === 'IIBC' ? 'ⅡBC ' : 'ⅡB ') : '';
     card.innerHTML = `<div class="t">${label}${e.kind}試験</div>
       <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
-      ${e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e) ? '<span class="tag x">解説</span>' : ''}
+      ${(e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e)) || (e.type === 'math' && MX_IDS.includes(e.id)) ? '<span class="tag x">解説</span>' : ''}
       ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}</div>
       ${last ? `<div class="score">前回 <b>${last.score}</b>/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : '<div class="score muted">未挑戦</div>'}`;
     card.onclick = () => openExam(e.id);
@@ -242,6 +243,7 @@ function show(id) { $$('.screen').forEach(s => s.classList.toggle('active', s.id
 async function openExam(id) {
   const info = examInfo(id);
   if (info.type === 'mc') { try { await loadSubject(info.sub); } catch { toast('データを読み込めませんでした'); return; } }
+  if (info.type === 'math') await loadScript(`data/mx_${id.split('_')[0]}.js`).catch(() => {});
   S.examId = id; S.info = info.type === 'math' ? applyMeta(info) : info; graded = null; cur = null;
   $('#exam-title').textContent = S.info.title;
   show('exam');
@@ -620,12 +622,37 @@ function renderSheet() {
         item.appendChild(cell);
       }
       if (r && !r.ok) item.insertAdjacentHTML('beforeend', `<span class="ans">${it.a[0].map(c => c === '-' ? '−' : c).join('')}${it.u ? '<br>順不同' : ''}${r.got ? `<br>${r.got}点` : ''}</span>`);
+      const si = r ? mxSection(prob, it.s[0]) : -1;
+      if (si >= 0) { item.insertAdjacentHTML('beforeend', '<button class="xbtn">解説</button>'); $('.xbtn', item).onclick = () => showMathExplain(S.examId, prob.n, si); }
       item.insertAdjacentHTML('beforeend', `<span class="pts">${it.p}点</span>`);
       wrap.appendChild(item);
     });
     body.appendChild(wrap);
   }
   $('#mark-count').textContent = `${filled}/${total}`;
+  if (graded && mxOf(S.examId)) body.insertAdjacentHTML('beforeend', '<p class="muted" style="margin-top:14px">「解説」で解き方が読めます。</p>');
+}
+
+/* ---- 数学の解説 ---- */
+const mxOf = id => (window.MX || {})[id];
+function mxSection(prob, sym, id = S.examId) {
+  const secs = mxOf(id)?.[prob.n]; if (!secs) return -1;
+  const order = prob.items.flatMap(it => it.s); const pos = order.indexOf(sym);
+  return secs.findIndex(sec => {
+    const [a, b] = sec.r.split('-'); const i0 = order.indexOf(a[0]); const i1 = order.indexOf((b || a).slice(-1));
+    return i0 >= 0 && pos >= i0 && pos <= i1;
+  });
+}
+function showMathExplain(id, n, si) {
+  const secs = mxOf(id)?.[n]; if (!secs) return;
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const info = examInfo(id);
+  openModal(`第${n}問の解説`, `<div class="ex-meta">${esc(info.title)}</div>
+    <div class="ex-nav">${secs.map((x, i) => `<button data-i="${i}" class="${i === si ? 'on' : ''}">${esc(x.r.replace('-', '〜'))}</button>`).join('')}</div>
+    ${secs.map((x, i) => `<section class="ex-sec${i === si ? ' on' : ''}" id="exs-${i}"><h3 class="ex-t">${esc(x.t)}</h3><div class="ex-b">${String(x.b).split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>${x.k ? `<div class="ex-k"><b>ポイント</b>　${esc(x.k)}</div>` : ''}</section>`).join('')}`);
+  const go = i => { $$('.ex-nav button').forEach(b => b.classList.toggle('on', +b.dataset.i === i)); $$('.ex-sec').forEach((e, j) => e.classList.toggle('on', j === i)); $('#exs-' + i)?.scrollIntoView({ block: 'start' }); };
+  $$('.ex-nav button').forEach(b => b.onclick = () => go(+b.dataset.i));
+  if (si > 0) requestAnimationFrame(() => go(si));
 }
 
 /* ---- 選択式（政経・地理・理科基礎） ---- */
@@ -800,12 +827,14 @@ function showResult(rec, note, idx) {
     ${note ? `<p class="muted">${note}</p>` : ''}
     <table class="score-table">${rows}</table>
     ${rec.self ? '' : '<p class="muted">マークシート上で、正解は緑、不正解は赤で表示しています（右に正解）。</p>'}
+    ${S.info.type === 'math' && mxOf(S.examId) && rec.wrong?.length ? `<h4>間違えた問題（タップで解説）</h4><div class="chips">${rec.wrong.map(w => `<button class="chip" data-w="${w}">第${w.replace(':', '問 ')}</button>`).join('')}</div>` : ''}
     ${S.info.type === 'mc' && rec.wrong?.length ? `<h4>間違えた問題（タップで${SUBJ[S.info.sub].x === false ? '正解' : '解説'}）</h4><div class="chips">${rec.wrong.map(n => `<button class="chip" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
     <h4>ふりかえりメモ</h4><textarea id="rec-memo" class="memo" placeholder="時間配分、ケアレスミス、次にやること など">${(rec.memo || '').replace(/</g, '&lt;')}</textarea>
     <h4>これまでの記録</h4><table class="score-table">${past}</table>`);
   const id = S.examId, info = S.info;
   $('#rec-memo').oninput = e => { const h = KV.get('hist:' + id, []); if (h[idx]) { h[idx].memo = e.target.value; h[idx].mt = Date.now(); KV.set('hist:' + id, h); syncSoon(); } };
-  $$('#modal-body .chip').forEach(c => c.onclick = () => showExplain(info, c.dataset.n, rec.ans?.[c.dataset.n]));
+  $$('#modal-body .chip[data-n]').forEach(c => c.onclick = () => showExplain(info, c.dataset.n, rec.ans?.[c.dataset.n]));
+  $$('#modal-body .chip[data-w]').forEach(c => c.onclick = () => { const [q, k] = c.dataset.w.split(':'); const prob = getKey(S.examId).problems.find(x => x.n === +q); showMathExplain(S.examId, +q, Math.max(0, mxSection(prob, [...k][0]))); });
 }
 
 function openModal(title, html) { $('#modal-title').textContent = title; $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
@@ -930,7 +959,7 @@ async function renderRecords() {
       <div class="rc-mid"><div class="rc-score"><b>${rec.score}</b>/${rec.max}点 <span class="rc-pct">${p}%</span></div>
         <div class="rc-bar"><i style="width:${p}%"></i></div>
         <div class="muted rc-sub">${rec.sec ? `${Math.floor(rec.sec / 60)}分${rec.sec % 60}秒` : ''}${rec.self ? '・自己採点' : ''}${rec.perQ?.length ? '　' + rec.perQ.filter(q => q.chosen !== false).map(q => `第${q.n}問 ${q.got}${q.max ? '/' + q.max : ''}`).join('・') : ''}</div></div>
-      ${wrong.length ? `<div class="rc-wrong"><small>間違えた問題</small><div class="chips">${wrong.map(w => info.type === 'mc' ? `<button class="chip" data-n="${w}">${w}</button>` : `<span class="chip plain">第${w.replace(':', '問 ')}</span>`).join('')}</div></div>` : ''}
+      ${wrong.length ? `<div class="rc-wrong"><small>間違えた問題</small><div class="chips">${wrong.map(w => info.type === 'mc' ? `<button class="chip" data-n="${w}">${w}</button>` : (MX_IDS.includes(id) ? `<button class="chip" data-w="${w}">第${w.replace(':', '問 ')}</button>` : `<span class="chip plain">第${w.replace(':', '問 ')}</span>`)).join('')}</div></div>` : ''}
       ${rec.memo ? `<div class="rc-memo">${rec.memo.replace(/</g, '&lt;')}</div>` : ''}
       <div class="rc-actions"><button class="btn small rc-open">この回を開く</button><button class="btn small rc-memo-btn">メモ</button><button class="btn small danger rc-del">削除</button></div>
     </div>`;
@@ -939,6 +968,11 @@ async function renderRecords() {
     const id = card.dataset.id, date = +card.dataset.date, info = examInfo(id);
     const getRec = () => KV.get('hist:' + id, []).find(r => r.date === date);
     $$('.chip[data-n]', card).forEach(c => c.onclick = () => showExplain(info, c.dataset.n, getRec()?.ans?.[c.dataset.n]));
+    $$('.chip[data-w]', card).forEach(c => c.onclick = async () => {
+      await loadScript(`data/mx_${id.split('_')[0]}.js`).catch(() => {});
+      const [q, k] = c.dataset.w.split(':'); const prob = getKey(id)?.problems.find(x => x.n === +q);
+      if (prob) showMathExplain(id, prob.n, Math.max(0, mxSection(prob, [...k][0], id)));
+    });
     $('.rc-open', card).onclick = () => openExam(id);
     $('.rc-memo-btn', card).onclick = () => {
       openModal('ふりかえりメモ', `<p class="muted">${info.title}（${fmtDate(date)}）</p><textarea id="memo-edit" class="memo">${(getRec()?.memo || '').replace(/</g, '&lt;')}</textarea><div class="row"><button class="btn primary" id="memo-save">保存</button></div>`);

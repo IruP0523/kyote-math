@@ -282,3 +282,8 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 .sync-steps a { color: var(--navy2, var(--navy)); font-weight: 700; }
 .sync-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
 .sync-row input { flex: 1; min-width: 200px; font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.ex-nav { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; position: sticky; top: -14px; background: var(--card); padding: 6px 0; z-index: 1; }
+.ex-nav button { border: 1px solid var(--line); background: var(--card); color: var(--navy); border-radius: 8px; padding: 4px 9px; font-size: 13px; font-weight: 700; }
+.ex-nav button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.ex-sec { border-top: 1px solid var(--line); padding-top: 4px; scroll-margin-top: 48px; }
+.ex-sec.on .ex-t { color: var(--red); }
