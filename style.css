@@ -75,6 +75,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tools .tb.txt { font-size: 13px; padding: 0 8px; white-space: nowrap; }
 .tools .tb.on { background: #e3ebf6; color: var(--navy); }
 .tools .tb.txt.on { background: var(--navy); color: #fff; }
+.tools .tb.tool.on { background: var(--navy); color: #fff; }
+.viewer.erasing .page .ink { cursor: cell; }
 .sw { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: var(--c); box-shadow: 0 0 0 1px var(--line); margin: 0 2px; }
 .sw.on { box-shadow: 0 0 0 2px var(--navy); }
 .wd i { display: inline-block; width: var(--d); height: var(--d); border-radius: 50%; background: #333; }

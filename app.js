@@ -243,8 +243,8 @@ const observer = new IntersectionObserver(entries => {
 }, { root: document.getElementById('viewer'), rootMargin: '120% 0px' });
 
 function canvasScale(p) {
-  let dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const maxPx = 14e6; // iOS Safari のcanvas上限対策
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const maxPx = 9e6; // iOS Safari のcanvas上限対策
   if (p.cssW * p.cssH * dpr * dpr > maxPx) dpr = Math.sqrt(maxPx / (p.cssW * p.cssH));
   return dpr;
 }
@@ -314,9 +314,10 @@ function drawSeg(ctx, s, k, i) {
   } else { ctx.moveTo(p[i - 3] * k, p[i - 2] * k); ctx.lineTo((p[i - 3] + p[i]) / 2 * k, (p[i - 2] + p[i + 1]) / 2 * k); }
   ctx.stroke();
 }
+function inkCtx(p) { return p.ctx || (p.ctx = p.ic.getContext('2d', { desynchronized: true })); }
 function redrawInk(p, extra) {
   if (!p.ic.width) return;
-  const ctx = p.ic.getContext('2d');
+  const ctx = inkCtx(p);
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, p.ic.width, p.ic.height);
   ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0);
   const k = p.cssW;
@@ -361,19 +362,21 @@ function attachInk(p) {
     const [x, y, pr] = localPt(p, e);
     const col = S.tool === 'hl' && S.color === '#111111' ? '#ffd400' : S.color;
     active = { page: p, id: e.pointerId, s: { id: strokeSeq++, t: S.tool, c: col, w: S.width, pts: [x, y, pr] } };
-    if (S.tool === 'pen') { const ctx = p.ic.getContext('2d'); ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0); }
+    if (S.tool === 'pen') { const ctx = inkCtx(p); ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0); }
+    if (e.pointerType === 'pen' && S.fingerDraw && !KV.get('penAuto')) { KV.set('penAuto', 1); setFingerMode(false); toast('ペンを検出：指はスクロール、ペンで書き込みにしました'); }
   });
   c.addEventListener('pointermove', e => {
     if (!active || active.id !== e.pointerId || active.page !== p) return;
     e.preventDefault();
     if (active.erase) { eraseAt(p, e); return; }
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-    const s = active.s; const ctx = p.ic.getContext('2d');
+    const s = active.s; const ctx = inkCtx(p);
     for (const ev of (evs.length ? evs : [e])) {
       const [x, y, pr] = localPt(p, ev);
       const n = s.pts.length; const dx = x - s.pts[n - 3], dy = y - s.pts[n - 2];
       if (dx * dx + dy * dy < 1e-7) continue;
-      s.pts.push(x, y, pr);
+      const prS = s.pts[n - 1] * 0.65 + pr * 0.35;
+      s.pts.push(x, y, prS);
       if (s.t === 'pen') { ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = s.c; drawSeg(ctx, s, p.cssW, s.pts.length - 3); ctx.restore(); }
     }
     if (s.t === 'hl' && !active.raf) active.raf = requestAnimationFrame(() => { if (active) { active.raf = 0; redrawInk(p, active.s); } });
@@ -708,7 +711,7 @@ function bind() {
 
   $('#btn-back').onclick = backHome;
   $$('.doc-tabs button').forEach(b => b.onclick = () => { if (S.doc !== b.dataset.doc) openDoc(b.dataset.doc); });
-  $$('.tool').forEach(b => b.onclick = () => { S.tool = b.dataset.tool; $$('.tool').forEach(x => x.classList.toggle('on', x === b)); });
+  $$('.tool').forEach(b => b.onclick = () => { S.tool = b.dataset.tool; $$('.tool').forEach(x => x.classList.toggle('on', x === b)); $('#viewer').classList.toggle('erasing', S.tool === 'eraser'); });
   $$('.sw').forEach(b => b.onclick = () => { S.color = b.dataset.color; $$('.sw').forEach(x => x.classList.toggle('on', x === b)); if (S.tool === 'eraser') $('.tool[data-tool=pen]').click(); });
   $$('.wd').forEach(b => b.onclick = () => { S.width = +b.dataset.w; $$('.wd').forEach(x => x.classList.toggle('on', x === b)); });
   $('#btn-undo').onclick = undo; $('#btn-redo').onclick = redo;
