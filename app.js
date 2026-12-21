@@ -54,6 +54,8 @@ const KV = {
 const SUBJECTS = [
   { key: 'IA', name: '数学ⅠA', short: 'ⅠA', type: 'math' },
   { key: 'IIB', name: '数学ⅡB・C', short: 'ⅡB', type: 'math' },
+  // 国語：2025年度から第3問（実用文）が加わり5題・90分。解説データはまだない（x: false）
+  { key: 'koku', name: '国語', short: '国語', type: 'mc', pdf: '国語', re: /国語/, time: y => y >= 2025 ? 90 : 80, dai: y => y >= 2025 ? 5 : 4, full: 200, x: false },
   { key: 'seikei', name: '政治・経済', short: '政経', type: 'mc', pdf: '政治経済', re: /政治経済|政治・経済|政経/, time: 60 },
   { key: 'geo', name: '地理', short: '地理', type: 'mc', pdf: '地理', re: /地理/, time: 60 },
   { key: 'chi', name: '地学基礎', short: '地学', type: 'mc', pdf: '地学基礎', re: /地学基礎/, time: 30 },
@@ -83,7 +85,8 @@ function examInfo(id) {
   const sk = subjOfId(id);
   if (SUBJ[sk].type === 'mc') {
     const [, y, kind] = id.split('_'); const sb = SUBJ[sk];
-    return { id, type: 'mc', sub: sk, year: +y, kind, req: [], opt: [], choose: 0, time: sb.time, akey: `${y}_${kind === '本' ? 'hon' : 'tsui'}`,
+    const req = sb.dai ? Array.from({ length: sb.dai(+y) }, (_, i) => i + 1) : [1, 2, 3, 4, 5, 6]; // 正解データがない年度の自己採点用
+    return { id, type: 'mc', sub: sk, year: +y, kind, req, opt: [], choose: 0, time: typeof sb.time === 'function' ? sb.time(+y) : sb.time, akey: `${y}_${kind === '本' ? 'hon' : 'tsui'}`,
       title: `${y} ${sb.name} ${kind}試験`, short: `${y} ${kind}試験`, fileName: doc => `${y}_${sb.pdf}_${kind}試験_${doc}.pdf` };
   }
   const [y, subj, kind] = id.split('_'); const year = +y;
@@ -183,7 +186,7 @@ async function renderHome() {
     const label = e.type === 'math' && e.subj !== 'IA' ? (e.subj === 'IIBC' ? 'ⅡBC ' : 'ⅡB ') : '';
     card.innerHTML = `<div class="t">${label}${e.kind}試験</div>
       <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
-      ${e.type === 'mc' && Object.keys((mcData(e.sub).ans || {})).length ? '<span class="tag x">解説</span>' : ''}
+      ${e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e) ? '<span class="tag x">解説</span>' : ''}
       ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}</div>
       ${last ? `<div class="score">前回 <b>${last.score}</b>/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : '<div class="score muted">未挑戦</div>'}`;
     card.onclick = () => openExam(e.id);
@@ -563,7 +566,7 @@ function setAns(a) { KV.set(ansKey(), a); }
 function renderSheet() {
   $('#sheet').classList.toggle('mc', S.info.type === 'mc');
   $('#btn-keyedit').classList.toggle('hidden', S.info.type === 'mc');
-  if (S.info.type === 'mc') return renderSheetMC();
+  if (S.info.type === 'mc' && mcRows(S.info)) return renderSheetMC();
   const body = $('#sheet-body'); body.innerHTML = '';
   const key = getKey(S.examId); const ans = getAns(); const info = S.info;
   $('#btn-grade').textContent = key ? '採点する' : '点数を記録';
@@ -625,7 +628,7 @@ function renderSheetMC() {
     wrap.appendChild(item);
   }
   $('#mark-count').textContent = `${filled}/${rows.length}`;
-  if (graded) body.insertAdjacentHTML('beforeend', '<p class="muted" style="margin-top:14px">「解説」で問題ごとの詳しい解説が読めます。※は条件つきの採点（正解表のとおりに採点しています）。</p>');
+  if (graded) body.insertAdjacentHTML('beforeend', `<p class="muted" style="margin-top:14px">${SUBJ[S.info.sub].x === false ? '赤い欄の右に正解を表示しています。「解答」タブで問題を見直せます。' : '「解説」で問題ごとの詳しい解説が読めます。'}※は条件つきの採点（正解表のとおりに採点しています）。</p>`);
 }
 function gradeMC() {
   const rows = mcRows(S.info); const ans = getAns(); const byNo = {};
@@ -638,22 +641,22 @@ function gradeMC() {
   return { perQ, score: r.score, max: r.max, okByNo: r.okByNo, wrong, ans: byNo, note: '' };
 }
 async function showExplain(info, n, yours) {
-  try { await loadSubject(info.sub, 'x'); } catch { toast('解説を読み込めませんでした'); return; }
+  if (SUBJ[info.sub].x !== false) { try { await loadSubject(info.sub, 'x'); } catch { toast('解説を読み込めませんでした'); return; } }
   const row = (mcRows(info) || []).find(q => q[0] === +n); const x = ((mcData(info.sub).x || {})[info.akey] || {})[n];
   const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   openModal(`解答番号 ${n} の解説`, `<div class="ex-meta">${esc(info.title)}　第${row?.[1]}問　配点 ${esc(row?.[4])}</div>
     <div class="ex-ans"><div><small>正解</small><b>${esc(row?.[3])}</b></div>${yours != null ? `<div><small>あなた</small><b class="${yours === row?.[3] ? 'okc' : 'ngc'}">${esc(yours || '—')}</b></div>` : ''}</div>
-    ${x ? `<h3 class="ex-t">${esc(x.t)}</h3><div class="ex-q">${esc(x.q)}</div><div class="ex-b">${String(x.b).split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>${x.k ? `<div class="ex-k"><b>ポイント</b>　${esc(x.k)}</div>` : ''}` : '<p class="muted">この問題の詳しい解説はまだありません。</p>'}`);
+    ${x ? `<h3 class="ex-t">${esc(x.t)}</h3><div class="ex-q">${esc(x.q)}</div><div class="ex-b">${String(x.b).split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>${x.k ? `<div class="ex-k"><b>ポイント</b>　${esc(x.k)}</div>` : ''}` : '<p class="muted">この問題の詳しい解説はまだありません。「解答」タブや問題PDFで見直してください。</p>'}`);
 }
 
 function renderSelfGrade(body) {
   const info = S.info; const nums = [...info.req, ...info.opt];
   const saved = KV.get('self:' + S.examId, {});
-  body.innerHTML = `<p class="muted">この年度の解答キーは入っていません。上の「解答」タブで解答PDFを見ながら、大問ごとの点数を入れて記録できます。<br>「解答キー編集」でキーを入力すれば自動採点もできます。</p>
-    <div class="selfgrade">${nums.map(n => `<label>第${n}問${info.opt.includes(n) ? '（選択）' : ''} <input type="number" inputmode="numeric" min="0" max="40" data-n="${n}" value="${saved[n] ?? ''}"> 点</label>`).join('')}
-    <label>満点 <input type="number" id="self-max" value="${saved.max ?? 100}"></label></div>`;
+  body.innerHTML = `<p class="muted">この年度の解答キーは入っていません。上の「解答」タブで解答PDFを見ながら、大問ごとの点数を入れて記録できます。${info.type === 'mc' ? '' : '<br>「解答キー編集」でキーを入力すれば自動採点もできます。'}</p>
+    <div class="selfgrade">${nums.map(n => `<label>第${n}問${info.opt.includes(n) ? '（選択）' : ''} <input type="number" inputmode="numeric" min="0" max="60" data-n="${n}" value="${saved[n] ?? ''}"> 点</label>`).join('')}
+    <label>満点 <input type="number" id="self-max" value="${saved.max ?? (SUBJ[info.sub]?.full || 100)}"></label></div>`;
   $$('.selfgrade input', body).forEach(inp => inp.oninput = () => {
-    const o = {}; $$('.selfgrade input[data-n]', body).forEach(i => { if (i.value !== '') o[i.dataset.n] = +i.value; }); o.max = +$('#self-max').value || 100;
+    const o = {}; $$('.selfgrade input[data-n]', body).forEach(i => { if (i.value !== '') o[i.dataset.n] = +i.value; }); o.max = +$('#self-max').value || (SUBJ[info.sub]?.full || 100);
     KV.set('self:' + S.examId, o);
   });
 }
@@ -736,9 +739,9 @@ function gradeExam() {
 }
 
 function doGrade() {
-  const key = S.info.type === 'mc' ? true : getKey(S.examId);
+  const key = S.info.type === 'mc' ? !!mcRows(S.info) : getKey(S.examId);
   let rec;
-  if (S.info.type === 'mc') {
+  if (S.info.type === 'mc' && key) {
     graded = gradeMC();
     rec = { date: Date.now(), score: graded.score, max: graded.max, perQ: graded.perQ.map(q => ({ n: q.n, got: q.got, max: q.max })), sec: Math.round(timer.elapsed()), wrong: graded.wrong, ans: graded.ans };
     renderSheet();
@@ -770,7 +773,7 @@ function showResult(rec, note, idx) {
     ${note ? `<p class="muted">${note}</p>` : ''}
     <table class="score-table">${rows}</table>
     ${rec.self ? '' : '<p class="muted">マークシート上で、正解は緑、不正解は赤で表示しています（右に正解）。</p>'}
-    ${S.info.type === 'mc' && rec.wrong?.length ? `<h4>間違えた問題（タップで解説）</h4><div class="chips">${rec.wrong.map(n => `<button class="chip" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
+    ${S.info.type === 'mc' && rec.wrong?.length ? `<h4>間違えた問題（タップで${SUBJ[S.info.sub].x === false ? '正解' : '解説'}）</h4><div class="chips">${rec.wrong.map(n => `<button class="chip" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
     <h4>ふりかえりメモ</h4><textarea id="rec-memo" class="memo" placeholder="時間配分、ケアレスミス、次にやること など">${(rec.memo || '').replace(/</g, '&lt;')}</textarea>
     <h4>これまでの記録</h4><table class="score-table">${past}</table>`);
   const id = S.examId, info = S.info;
