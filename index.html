@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#1f3a5f">
+<title>共テ数学 過去問ノート</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ========== ホーム ========== -->
+<section id="home" class="screen active">
+  <header class="topbar">
+    <h1>共テ数学 過去問ノート</h1>
+    <button id="btn-load" class="btn primary">PDFを読み込む</button>
+    <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+  </header>
+  <div class="home-body">
+    <div id="load-hint" class="hint">
+      <b>はじめに：</b>「PDFを読み込む」で過去問PDFをまとめて選んでください（例：<code>2025_数学IA_本試験_問題.pdf</code>・<code>…_解答.pdf</code>）。ファイル名から年度・科目を自動で判別し、この端末に保存します。次回からは読み込み不要です。
+    </div>
+    <div class="filters">
+      <div class="seg" id="subj-filter">
+        <button data-v="IA" class="on">数学IA</button>
+        <button data-v="IIB">数学IIB(C)</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="only-key"> 自動採点できる年度だけ</label>
+    </div>
+    <div id="exam-list" class="exam-list"></div>
+    <details class="about">
+      <summary>使い方</summary>
+      <ul>
+        <li><b>書き込み：</b>問題に直接ペン・指で書けます。Apple Pencilなどのペンを使うときは「ペンのみ」にすると、指でスクロール、ペンで書き込みになります（手のひらも反応しません）。</li>
+        <li><b>拡大：</b>2本指でピンチ、または ＋/− ボタン。</li>
+        <li><b>マーク：</b>右下の「マーク」を開いて、ア・イ・ウ…の欄をタップ → 数字キーで入力。自動で次の欄に進みます。</li>
+        <li><b>採点：</b>マーク画面の「採点する」。選択問題は解答した問題から自動で選びます。</li>
+        <li><b>計算用紙：</b>ツールバーの「＋紙」で白紙ページを末尾に追加できます。</li>
+        <li>書き込み・マーク・成績はこの端末のブラウザ内に保存されます。</li>
+      </ul>
+    </details>
+    <div class="storage-row">
+      <button id="btn-export" class="btn small">データを書き出し</button>
+      <button id="btn-import" class="btn small">データを読み込み</button>
+      <input id="import-input" type="file" accept=".json,application/json" hidden>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 解答画面 ========== -->
+<section id="exam" class="screen">
+  <header class="toolbar">
+    <button id="btn-back" class="tb" title="戻る">‹</button>
+    <div class="title-wrap">
+      <div id="exam-title" class="exam-title"></div>
+      <div class="doc-tabs">
+        <button data-doc="問題" class="on">問題</button>
+        <button data-doc="解答">解答</button>
+      </div>
+    </div>
+    <button id="timer" class="timer" title="タップで開始/停止・長押しでリセット">--:--</button>
+  </header>
+  <div class="tools" id="tools">
+    <div class="tgroup">
+      <button class="tb tool on" data-tool="pen" title="ペン">✎</button>
+      <button class="tb tool" data-tool="hl" title="マーカー">▮</button>
+      <button class="tb tool" data-tool="eraser" title="消しゴム">⌫</button>
+    </div>
+    <div class="tgroup colors">
+      <button class="sw on" data-color="#111111" style="--c:#111111"></button>
+      <button class="sw" data-color="#d62d20" style="--c:#d62d20"></button>
+      <button class="sw" data-color="#1565c0" style="--c:#1565c0"></button>
+      <button class="sw" data-color="#2e7d32" style="--c:#2e7d32"></button>
+    </div>
+    <div class="tgroup widths">
+      <button class="tb wd" data-w="1.2"><i style="--d:3px"></i></button>
+      <button class="tb wd on" data-w="2.2"><i style="--d:5px"></i></button>
+      <button class="tb wd" data-w="4"><i style="--d:8px"></i></button>
+    </div>
+    <div class="tgroup">
+      <button class="tb" id="btn-undo" title="元に戻す">↶</button>
+      <button class="tb" id="btn-redo" title="やり直し">↷</button>
+    </div>
+    <div class="tgroup">
+      <button class="tb" id="zoom-out">−</button>
+      <button class="tb" id="zoom-in">＋</button>
+    </div>
+    <div class="tgroup">
+      <button class="tb txt" id="btn-finger" title="指で書くか、ペンのみか">指でも書く</button>
+      <button class="tb txt" id="btn-addpage" title="計算用紙を追加">＋紙</button>
+      <button class="tb txt" id="btn-clear" title="このページの書き込みを消す">ページ消去</button>
+    </div>
+  </div>
+  <main id="viewer" class="viewer">
+    <div id="pages" class="pages"></div>
+    <div id="no-pdf" class="no-pdf hidden">
+      <p>このPDFはまだ読み込まれていません。</p>
+      <button class="btn primary" id="btn-load2">PDFを読み込む</button>
+    </div>
+  </main>
+  <button id="btn-sheet" class="fab">マーク</button>
+
+  <!-- マークシート -->
+  <aside id="sheet" class="sheet">
+    <div class="sheet-head">
+      <b>マークシート</b>
+      <span id="mark-count" class="muted"></span>
+      <button class="tb" id="btn-sheet-close">×</button>
+    </div>
+    <div id="sheet-body" class="sheet-body"></div>
+    <div id="keypad" class="keypad hidden">
+      <div class="kp-label" id="kp-label"></div>
+      <div class="kp-grid">
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button data-k="4">4</button><button data-k="5">5</button>
+        <button data-k="6">6</button><button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button data-k="0">0</button>
+        <button data-k="-">−</button><button data-k="±">±</button><button data-k="a">a</button><button data-k="b">b</button><button data-k="c">c</button>
+        <button data-k="d">d</button><button data-k="prev" class="sub">←</button><button data-k="del" class="sub">消す</button><button data-k="next" class="sub">→</button><button data-k="close" class="sub">閉じる</button>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" id="btn-reset">やり直す</button>
+      <button class="btn" id="btn-keyedit">解答キー編集</button>
+      <button class="btn primary" id="btn-grade">採点する</button>
+    </div>
+  </aside>
+</section>
+
+<!-- 結果 -->
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head"><b id="modal-title"></b><button class="tb" id="modal-close">×</button></div>
+    <div id="modal-body" class="modal-body"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<script src="keys.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
