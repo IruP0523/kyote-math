@@ -805,6 +805,77 @@ function closeSheet() { $('#sheet').classList.remove('open', 'kp'); $('#exam').c
 /* ================= 記録 ================= */
 let recFilter = 'all';
 function fmtDate(t) { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+/* ---- 記録のグラフ ---- */
+// 大問の呼び名（国語は分野名）。政経は新旧課程で大問が違うので分けて集計する
+function secLabel(sub, year, n) {
+  if (sub === 'koku') return (year >= 2025 ? ['評論', '小説', '実用文', '古文', '漢文'] : ['評論', '小説', '古文', '漢文'])[n - 1] || `第${n}問`;
+  if (sub === 'seikei') return `第${n}問（${year >= 2025 ? '公共，政経' : '旧課程'}）`;
+  return `第${n}問`;
+}
+const chartDay = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
+function renderRecChart(all) {
+  const box = $('#rec-chart'); const pct = r => Math.round(r.score / r.max * 100);
+  const subs = recFilter === 'all' ? SUBJECTS.filter(sb => all.some(h => subjOfId(h.id) === sb.key)) : [SUBJ[recFilter]];
+  const pts = all.filter(h => subs.some(sb => sb.key === subjOfId(h.id)))
+    .map(h => ({ sub: subjOfId(h.id), t: h.rec.date, p: pct(h.rec), title: examInfo(h.id).title, s: h.rec.score, m: h.rec.max }));
+  if (!pts.length) { box.innerHTML = ''; return; }
+  // 折れ線：横＝解いた日、縦＝得点率
+  const W = 720, H = 250, L = 40, R = 16, T = 14, B = 30;
+  let t0 = Math.min(...pts.map(p => p.t)), t1 = Math.max(...pts.map(p => p.t));
+  const DAY = 864e5; if (t1 - t0 < DAY) { t0 -= DAY; t1 += DAY; } else { const pad = (t1 - t0) * .04; t0 -= pad; t1 += pad; }
+  const yLo = Math.max(0, Math.floor((Math.min(...pts.map(p => p.p)) - 10) / 20) * 20);
+  const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => T + (100 - v) / (100 - yLo) * (H - T - B);
+  let g = '';
+  for (let v = yLo; v <= 100; v += 20) g += `<line class="cg" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ct" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
+  const days = Math.max(1, Math.round((t1 - t0) / DAY)), step = Math.ceil(days / 6) * DAY;
+  const d0 = new Date(t0); d0.setHours(0, 0, 0, 0);
+  for (let t = d0.getTime() + DAY; t < t1; t += step) g += `<text class="ct" x="${x(t)}" y="${H - 8}" text-anchor="middle">${chartDay(t)}</text>`;
+  let lines = '', dots = '';
+  for (const sb of subs) {
+    const ps = pts.filter(p => p.sub === sb.key).sort((a, b) => a.t - b.t); if (!ps.length) continue;
+    if (ps.length > 1) lines += `<polyline class="cl" style="stroke:var(--s-${sb.key})" points="${ps.map(p => `${x(p.t).toFixed(1)},${y(p.p).toFixed(1)}`).join(' ')}"/>`;
+    dots += ps.map(p => `<circle class="cd" style="fill:var(--s-${sb.key})" cx="${x(p.t).toFixed(1)}" cy="${y(p.p).toFixed(1)}" r="5"/>`).join('');
+  }
+  const legend = subs.length > 1 ? `<div class="c-legend">${subs.map(sb => `<span><i style="background:var(--s-${sb.key})"></i>${sb.name}</span>`).join('')}</div>` : '';
+  // 大問（分野）別の平均得点率
+  let bars = '';
+  if (recFilter !== 'all') {
+    const agg = new Map();
+    for (const h of all) {
+      if (subjOfId(h.id) !== recFilter) continue; const y0 = examInfo(h.id).year;
+      for (const q of h.rec.perQ || []) {
+        if (q.chosen === false || !q.max) continue;
+        const k = secLabel(recFilter, y0, q.n); const a = agg.get(k) || { got: 0, max: 0, n: 0 };
+        a.got += q.got; a.max += q.max; a.n++; agg.set(k, a);
+      }
+    }
+    if (agg.size) {
+      const rows = [...agg].map(([k, a]) => ({ k, p: Math.round(a.got / a.max * 100), n: a.n }));
+      const low = Math.min(...rows.map(r => r.p));
+      bars = `<h3 class="c-h">${recFilter === 'koku' ? '分野別' : '大問別'}の平均得点率</h3><div class="c-bars">${rows.map(r =>
+        `<div class="c-row${r.p === low && rows.length > 1 ? ' low' : ''}"><span class="c-k">${r.k}</span><span class="c-track"><i style="width:${r.p}%;background:var(--s-${recFilter})"></i></span><span class="c-v"><b>${r.p}%</b> <small>${r.n}回</small></span></div>`).join('')}</div>
+        <p class="muted c-note">${rows.length > 1 ? `いちばん低いのは「${rows.find(r => r.p === low).k}」です。` : ''}すべての回の合計点から計算しています。</p>`;
+    }
+  }
+  box.innerHTML = `<div class="c-card"><h3 class="c-h">得点率の推移</h3>${legend}
+    <div class="c-plot"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="得点率の推移">${g}${lines}${dots}</svg><div class="c-tip hidden"></div></div>${bars}</div>`;
+  // 点に触れる（ホバー／タップ）と、その回の点数を出す
+  const plot = $('.c-plot', box), tip = $('.c-tip', box), svg = $('svg', box);
+  const show = ev => {
+    const r = svg.getBoundingClientRect(), sx = r.width / W, sy = r.height / H;
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    let best = null, bd = 1e9;
+    for (const p of pts) { const d = Math.hypot(x(p.t) * sx - mx, y(p.p) * sy - my); if (d < bd) { bd = d; best = p; } }
+    if (!best || bd > 44) { tip.classList.add('hidden'); return; }
+    tip.innerHTML = `<b>${best.title}</b><br>${best.s}/${best.m}点（${best.p}%）・${chartDay(best.t)}`;
+    tip.classList.remove('hidden');
+    const px = x(best.t) * sx, py = y(best.p) * sy;
+    tip.style.left = Math.min(Math.max(px - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + 'px';
+    tip.style.top = (py > 60 ? py - tip.offsetHeight - 10 : py + 14) + 'px';
+  };
+  plot.onpointermove = show; plot.onpointerdown = show; plot.onpointerleave = e => { if (e.pointerType === 'mouse') tip.classList.add('hidden'); };
+}
+
 async function renderRecords() {
   const all = allHist(); const pct = r => Math.round(r.score / r.max * 100);
   // 科目ごとのまとめ
@@ -819,6 +890,7 @@ async function renderRecords() {
   $('#rec-filter').innerHTML = [['all', 'すべて'], ...SUBJECTS.map(x => [x.key, x.short])].map(([k, l]) => `<button data-f="${k}" class="${recFilter === k ? 'on' : ''}">${l}</button>`).join('');
   $$('#rec-filter button').forEach(b => b.onclick = () => { recFilter = b.dataset.f; renderRecords(); });
   const list = all.filter(h => recFilter === 'all' || subjOfId(h.id) === recFilter).reverse();
+  renderRecChart(all);
   const el = $('#rec-list');
   if (!list.length) { el.innerHTML = '<p class="muted">まだ記録がありません。過去問を解いて「採点する」を押すと、ここに残ります。</p>'; return; }
   for (const h of list) if (SUBJ[subjOfId(h.id)].type === 'mc') { try { await loadSubject(subjOfId(h.id)); } catch {} }

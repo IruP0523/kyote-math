@@ -15,6 +15,14 @@
   --ng: var(--red);
   --ngbg: var(--pale);
   --accent: #f0a500;
+  /* グラフの科目色（色は科目ごとに固定） */
+  --s-IA: light-dark(#257de0, #338ced);
+  --s-IIB: light-dark(#6a4ce2, #9887ef);
+  --s-koku: light-dark(#f47230, #e76624);
+  --s-seikei: light-dark(#00b894, #00a888);
+  --s-geo: light-dark(#008a17, #0aac23);
+  --s-chi: light-dark(#f2a600, #d28e05);
+  --s-bio: light-dark(#ee7fac, #e24d8b);
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
@@ -241,3 +249,27 @@ button { cursor: pointer; }
 .ex-k { margin-top: 12px; border-left: 4px solid var(--red); background: var(--pale); padding: 10px 12px; border-radius: 0 10px 10px 0; font-size: 14px; }
 .ex-k b { color: var(--red); }
 h4 { margin: 18px 0 6px; font-size: 15px; }
+
+/* 記録のグラフ */
+.rec-chart { margin-bottom: 14px; }
+.c-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.c-h { font-size: 15px; font-weight: 900; margin: 2px 0 8px; }
+.c-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.c-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.c-plot { position: relative; touch-action: pan-y; }
+.c-plot svg { width: 100%; height: auto; display: block; overflow: visible; }
+.c-plot .cg { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.c-plot .ct { fill: var(--muted); font-size: 12px; }
+.c-plot .cl { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.c-plot .cd { stroke: var(--card); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.c-tip { position: absolute; background: var(--text); color: var(--card); font-size: 12px; line-height: 1.5; padding: 6px 9px; border-radius: 8px; pointer-events: none; white-space: nowrap; z-index: 2; }
+.c-tip.hidden { display: none; }
+.c-bars { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.c-row { display: grid; grid-template-columns: minmax(64px, max-content) 1fr 88px; align-items: center; gap: 10px; font-size: 14px; }
+.c-k { font-weight: 700; }
+.c-row.low .c-k::after { content: ' ▼'; color: var(--red); font-size: 11px; }
+.c-track { height: 14px; background: var(--soft); border-radius: 4px; overflow: hidden; }
+.c-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+.c-v { text-align: right; }
+.c-v small { color: var(--muted); }
+.c-note { font-size: 12px; margin: 8px 0 0; }
