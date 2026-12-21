@@ -45,9 +45,24 @@ const DB = (() => {
 })();
 const KV = {
   get(k, d = null) { try { const v = localStorage.getItem('kt:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { localStorage.setItem('kt:' + k, JSON.stringify(v)); },
-  del(k) { localStorage.removeItem('kt:' + k); },
+  set(k, v) { localStorage.setItem('kt:' + k, JSON.stringify(v)); KV.touch(k); },
+  del(k) { localStorage.removeItem('kt:' + k); KV.touch(k); },
+  // 同期用に、キーごとの最終更新時刻を記録する（sync: で始まるキーは端末ごとの設定なので対象外）
+  touch(k) {
+    if (k.startsWith('sync:')) return;
+    try { const m = JSON.parse(localStorage.getItem('kt:sync:mt') || '{}'); m[k] = Date.now(); localStorage.setItem('kt:sync:mt', JSON.stringify(m)); } catch {}
+  },
 };
+// 書き込み（ink）の保存。中身が変わったときだけ保存して、同期用に更新時刻を残す
+const inkCache = {};
+function inkPut(key, strokes) {
+  const j = JSON.stringify(strokes || []);
+  if (inkCache[key] === j) return Promise.resolve();
+  inkCache[key] = j;
+  try { const m = JSON.parse(localStorage.getItem('kt:sync:inkmt') || '{}'); m[key] = Date.now(); localStorage.setItem('kt:sync:inkmt', JSON.stringify(m)); } catch {}
+  return DB.put('ink', key, strokes);
+}
+const syncSoon = () => window.Sync?.soon();
 
 /* ================= 科目・試験の情報 =================
  * 数学の id: "2025_IA_本"（PDF＋記号マーク）／ 選択式科目の id: "seikei_2025_本" */
@@ -235,7 +250,7 @@ async function openExam(id) {
   renderSheet();
   await openDoc('問題');
 }
-function backHome() { saveAllInk(); timer.pause(); graded = null; S.examId = null; S.pdf = null; $('#pages').innerHTML = ''; S.pages = []; show('home'); renderHome(); }
+function backHome() { saveAllInk(); syncSoon(); timer.pause(); graded = null; S.examId = null; S.pdf = null; $('#pages').innerHTML = ''; S.pages = []; show('home'); renderHome(); }
 
 /* ================= PDF ビューア ================= */
 function docKey() { return `${S.examId}_${S.doc}`; }
@@ -281,6 +296,7 @@ async function openDoc(doc) {
   const base = sizes[0] || { w: 595, h: 842 };
   for (let i = 0; i < extra; i++) sizes.push({ w: base.w, h: base.h, blank: true });
   const inks = await Promise.all(sizes.map((_, i) => DB.get('ink', `${docKey()}:${i}`).catch(() => null)));
+  inks.forEach((v, i) => inkCache[`${docKey()}:${i}`] = JSON.stringify(v || []));
   if (token !== S.loadToken) return;
   sizes.forEach((sz, i) => addPageEl(sz, i, inks[i] || []));
   layout();
@@ -409,12 +425,12 @@ const saveTimers = {};
 function saveInk(p) {
   const key = `${docKey()}:${p.idx}`;
   clearTimeout(saveTimers[key]);
-  saveTimers[key] = setTimeout(() => { delete saveTimers[key]; DB.put('ink', key, p.strokes); }, 300);
+  saveTimers[key] = setTimeout(() => { delete saveTimers[key]; inkPut(key, p.strokes); }, 300);
 }
 function saveAllInk() {
   for (const k of Object.keys(saveTimers)) { clearTimeout(saveTimers[k]); delete saveTimers[k]; }
   if (!S.examId) return;
-  for (const p of S.pages) DB.put('ink', `${docKey()}:${p.idx}`, p.strokes);
+  for (const p of S.pages) inkPut(`${docKey()}:${p.idx}`, p.strokes);
   const v = $('#viewer'); if (v.scrollHeight) KV.set('scroll:' + docKey(), v.scrollTop / v.scrollHeight);
 }
 
@@ -770,6 +786,7 @@ function doGrade() {
   timer.pause();
   const hist = KV.get('hist:' + S.examId, []); hist.push(rec); KV.set('hist:' + S.examId, hist);
   showResult(rec, graded?.note, hist.length - 1);
+  syncSoon();
 }
 
 function showResult(rec, note, idx) {
@@ -787,7 +804,7 @@ function showResult(rec, note, idx) {
     <h4>ふりかえりメモ</h4><textarea id="rec-memo" class="memo" placeholder="時間配分、ケアレスミス、次にやること など">${(rec.memo || '').replace(/</g, '&lt;')}</textarea>
     <h4>これまでの記録</h4><table class="score-table">${past}</table>`);
   const id = S.examId, info = S.info;
-  $('#rec-memo').oninput = e => { const h = KV.get('hist:' + id, []); if (h[idx]) { h[idx].memo = e.target.value; KV.set('hist:' + id, h); } };
+  $('#rec-memo').oninput = e => { const h = KV.get('hist:' + id, []); if (h[idx]) { h[idx].memo = e.target.value; h[idx].mt = Date.now(); KV.set('hist:' + id, h); syncSoon(); } };
   $$('#modal-body .chip').forEach(c => c.onclick = () => showExplain(info, c.dataset.n, rec.ans?.[c.dataset.n]));
 }
 
@@ -925,13 +942,14 @@ async function renderRecords() {
     $('.rc-open', card).onclick = () => openExam(id);
     $('.rc-memo-btn', card).onclick = () => {
       openModal('ふりかえりメモ', `<p class="muted">${info.title}（${fmtDate(date)}）</p><textarea id="memo-edit" class="memo">${(getRec()?.memo || '').replace(/</g, '&lt;')}</textarea><div class="row"><button class="btn primary" id="memo-save">保存</button></div>`);
-      $('#memo-save').onclick = () => { const h = KV.get('hist:' + id, []); const r = h.find(x => x.date === date); if (r) { r.memo = $('#memo-edit').value; KV.set('hist:' + id, h); } closeModal(); renderRecords(); };
+      $('#memo-save').onclick = () => { const h = KV.get('hist:' + id, []); const r = h.find(x => x.date === date); if (r) { r.memo = $('#memo-edit').value; r.mt = Date.now(); KV.set('hist:' + id, h); syncSoon(); } closeModal(); renderRecords(); };
     };
     $('.rc-del', card).onclick = () => {
       if (!confirm('この記録を削除しますか？')) return;
       const h = KV.get('hist:' + id, []).filter(r => r.date !== date);
       if (h.length) KV.set('hist:' + id, h); else KV.del('hist:' + id);
-      renderRecords();
+      KV.set('histdel', [...KV.get('histdel', []), `${id}@${date}`]); // 同期先から戻ってこないように削除した記録を覚えておく
+      renderRecords(); syncSoon();
     };
   });
 }
@@ -1025,7 +1043,8 @@ if (navigator.storage?.persist) navigator.storage.persisted?.().then(p => p || n
   const seed = window.SEED_HIST; if (!seed) return;
   const done = KV.get('seedVer', KV.get('seed:v1') ? 1 : 0); let top = done;
   for (const [id, recs] of Object.entries(seed)) {
-    const add = recs.filter(r => (r.seed || 1) > done); if (!add.length) continue;
+    const del = new Set(KV.get('histdel', []));
+    const add = recs.filter(r => (r.seed || 1) > done && !del.has(`${id}@${r.date}`)); if (!add.length) continue;
     const h = KV.get('hist:' + id, []);
     for (const r of add) { top = Math.max(top, r.seed || 1); if (!h.some(x => x.date === r.date)) h.push(r); }
     h.sort((x, y) => x.date - y.date); KV.set('hist:' + id, h);
