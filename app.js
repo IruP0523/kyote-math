@@ -936,5 +936,15 @@ function bind() {
 }
 
 bind();
+// 以前のアプリの記録（data/seed_hist.js）を1度だけ取り込む。同じ日時の記録があれば追加しない
+(function importSeed() {
+  const seed = window.SEED_HIST; if (!seed || KV.get('seed:v1')) return;
+  for (const [id, recs] of Object.entries(seed)) {
+    const h = KV.get('hist:' + id, []);
+    for (const r of recs) if (!h.some(x => x.date === r.date)) h.push(r);
+    h.sort((x, y) => x.date - y.date); KV.set('hist:' + id, h);
+  }
+  KV.set('seed:v1', true);
+})();
 renderHome();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
