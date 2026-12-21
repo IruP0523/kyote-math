@@ -49,17 +49,43 @@ const KV = {
   del(k) { localStorage.removeItem('kt:' + k); },
 };
 
-/* ================= 試験の情報 ================= */
-// id 例: "2025_IA_本"
+/* ================= 科目・試験の情報 =================
+ * 数学の id: "2025_IA_本"（PDF＋記号マーク）／ 選択式科目の id: "seikei_2025_本" */
+const SUBJECTS = [
+  { key: 'IA', name: '数学ⅠA', short: 'ⅠA', type: 'math' },
+  { key: 'IIB', name: '数学ⅡB・C', short: 'ⅡB', type: 'math' },
+  { key: 'seikei', name: '政治・経済', short: '政経', type: 'mc', pdf: '政治経済', re: /政治経済|政治・経済|政経/, time: 60 },
+  { key: 'geo', name: '地理', short: '地理', type: 'mc', pdf: '地理', re: /地理/, time: 60 },
+  { key: 'chi', name: '地学基礎', short: '地学', type: 'mc', pdf: '地学基礎', re: /地学基礎/, time: 30 },
+  { key: 'bio', name: '生物基礎', short: '生物', type: 'mc', pdf: '生物基礎', re: /生物基礎/, time: 30 },
+];
+const SUBJ = Object.fromEntries(SUBJECTS.map(x => [x.key, x]));
+const subjOfId = id => { const p = id.split('_')[0]; return SUBJ[p] ? p : (id.split('_')[1] === 'IA' ? 'IA' : 'IIB'); };
+
+const loaded = {};
+function loadScript(src) {
+  return loaded[src] ||= new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => { delete loaded[src]; rej(new Error(src)); }; document.head.appendChild(sc); });
+}
+const mcData = sub => (window.MCD || {})[sub] || {};
+async function loadSubject(sub, part = 'ans') { if (SUBJ[sub]?.type === 'mc' && !mcData(sub)[part]) await loadScript(`data/${sub}_${part}.js`); return mcData(sub)[part]; }
+
 function parseFileName(name) {
   const n = name.normalize('NFKC').replace(/Ⅰ/g, 'I').replace(/Ⅱ/g, 'II').replace(/\s/g, '');
   const m = n.match(/(\d{4}).*?数学(IIBC|IIB|IA|I・A|II・B)[_・-]?.*?(本試|追試|本|追).*?(問題|解答)/i)
     || n.match(/(\d{4})[_-](IIBC|IIB|IA)[_-](本|追)[_-](問題|解答)/i);
-  if (!m) return null;
-  const subj = m[2].replace('・', '').toUpperCase();
-  return { id: `${m[1]}_${subj}_${m[3][0]}`, doc: m[4] };
+  if (m) return { id: `${m[1]}_${m[2].replace('・', '').toUpperCase()}_${m[3][0]}`, doc: m[4] };
+  const y = n.match(/(\d{4})/), k = n.match(/(本試|追試)/), d = n.match(/(問題|解答)/);
+  if (!y || !k || !d) return null;
+  const sub = SUBJECTS.find(x => x.type === 'mc' && x.re.test(n));
+  return sub ? { id: `${sub.key}_${y[1]}_${k[1][0]}`, doc: d[1] } : null;
 }
 function examInfo(id) {
+  const sk = subjOfId(id);
+  if (SUBJ[sk].type === 'mc') {
+    const [, y, kind] = id.split('_'); const sb = SUBJ[sk];
+    return { id, type: 'mc', sub: sk, year: +y, kind, req: [], opt: [], choose: 0, time: sb.time, akey: `${y}_${kind === '本' ? 'hon' : 'tsui'}`,
+      title: `${y} ${sb.name} ${kind}試験`, short: `${y} ${kind}試験`, fileName: doc => `${y}_${sb.pdf}_${kind}試験_${doc}.pdf` };
+  }
   const [y, subj, kind] = id.split('_'); const year = +y;
   let req = [1, 2], opt = [3, 4, 5], choose = 2, time = 60;
   if (subj === 'IA') {
@@ -68,10 +94,12 @@ function examInfo(id) {
     else if (year <= 2014) { req = [1, 2, 3, 4]; opt = []; choose = 0; }
   } else if (subj === 'IIBC') { req = [1, 2, 3]; opt = [4, 5, 6, 7]; choose = 3; time = 70; }
   const subjName = { IA: '数学Ⅰ・A', IIB: '数学Ⅱ・B', IIBC: '数学Ⅱ・B・C' }[subj] || subj;
-  return { id, year, subj, kind, req, opt, choose, time,
+  return { id, type: 'math', sub: sk, year, subj, kind, req, opt, choose, time,
     title: `${year} ${subjName} ${kind}試験`, short: `${year} ${kind}試験`,
     fileName: doc => `${year}_数学${subj}_${kind}試験_${doc}.pdf` };
 }
+function mcRows(info) { return (mcData(info.sub).ans || {})[info.akey]?.q || null; }
+function hasAutoKey(info) { return info.type === 'mc' ? !!mcRows(info) : !!keySource(info.id); }
 
 /* ================= 解答キー =================
  * 書式（1行1項目）:  記号 正解 配点 [u] [e] [if=記号...]
@@ -108,19 +136,42 @@ const S = {
 };
 
 /* ================= ホーム ================= */
-let subjFilter = KV.get('subjFilter', 'IA');
+let curSubj = KV.get('curSubj', 'IA'); if (!SUBJ[curSubj]) curSubj = 'IA';
+function allHist() { // 全科目の記録 [{id, rec}]
+  const out = [];
+  for (const k of Object.keys(localStorage)) if (k.startsWith('kt:hist:')) { const id = k.slice(8); for (const r of KV.get('hist:' + id, [])) out.push({ id, rec: r }); }
+  return out.sort((a, b) => a.rec.date - b.rec.date);
+}
+function renderTabs() {
+  const el = $('#subj-tabs');
+  el.innerHTML = SUBJECTS.map(x => `<button data-s="${x.key}" class="${x.key === curSubj ? 'on' : ''}">${x.name}</button>`).join('');
+  $$('button', el).forEach(b => b.onclick = () => { curSubj = b.dataset.s; KV.set('curSubj', curSubj); renderHome(); });
+}
 async function renderHome() {
+  renderTabs();
+  const sb = SUBJ[curSubj];
   const pdfKeys = await DB.keys('pdf').catch(() => []);
   const have = {};
   for (const k of pdfKeys) { const m = k.match(/^(.+)_(問題|解答)$/); if (m) (have[m[1]] ||= {})[m[2]] = true; }
-  const ids = new Set([...Object.keys(window.KEY_SRC || {}), ...Object.keys(have),
-    ...Object.keys(localStorage).filter(k => k.startsWith('kt:key:')).map(k => k.slice(7))]);
   $('#load-hint').classList.toggle('hidden', pdfKeys.length > 0);
+  let ids;
+  if (sb.type === 'mc') {
+    try { await loadSubject(curSubj); } catch { toast('データを読み込めませんでした'); }
+    ids = new Set(Object.keys(mcData(curSubj).ans || {}).map(k => `${curSubj}_${k.slice(0, 4)}_${k.endsWith('hon') ? '本' : '追'}`));
+    Object.keys(have).filter(id => id.startsWith(curSubj + '_')).forEach(id => ids.add(id));
+  } else {
+    ids = new Set([...Object.keys(window.KEY_SRC || {}), ...Object.keys(have),
+      ...Object.keys(localStorage).filter(k => k.startsWith('kt:key:')).map(k => k.slice(7))].filter(id => !SUBJ[id.split('_')[0]] && subjOfId(id) === curSubj));
+  }
   const onlyKey = $('#only-key').checked;
-  const list = [...ids].map(examInfo)
-    .filter(e => subjFilter === 'IA' ? e.subj === 'IA' : e.subj !== 'IA')
-    .filter(e => !onlyKey || keySource(e.id))
-    .sort((a, b) => b.year - a.year || (a.kind === '本' ? -1 : 1));
+  const list = [...ids].map(examInfo).filter(e => !onlyKey || hasAutoKey(e))
+    .sort((a, b) => b.year - a.year || (a.kind === '本' ? -1 : 1) || (a.id < b.id ? -1 : 1));
+  // 科目のまとめ
+  const hs = allHist().filter(h => subjOfId(h.id) === curSubj);
+  const pct = r => Math.round(r.score / r.max * 100);
+  $('#home-summary').innerHTML = hs.length ? `<div class="sum-card"><div><div class="sum-k">${sb.name}の記録</div>
+      <div class="sum-v">${hs.length}<small>回</small>　平均 ${Math.round(hs.reduce((a, h) => a + pct(h.rec), 0) / hs.length)}<small>%</small>　最高 ${Math.max(...hs.map(h => pct(h.rec)))}<small>%</small></div></div>
+      ${sparkline(hs.slice(-20).map(h => pct(h.rec)))}</div>` : '';
   const el = $('#exam-list'); el.innerHTML = '';
   let lastYear = null;
   for (const e of list) {
@@ -128,15 +179,24 @@ async function renderHome() {
     const h = have[e.id] || {}; const hist = KV.get('hist:' + e.id, []);
     const best = hist.length ? Math.max(...hist.map(r => r.score)) : null;
     const last = hist[hist.length - 1];
-    const card = document.createElement('button'); card.className = 'card';
-    card.innerHTML = `<div class="t">${e.subj === 'IIBC' ? 'ⅡBC ' : e.subj === 'IIB' ? 'ⅡB ' : ''}${e.kind}試験</div>
-      <div class="tags">${keySource(e.id) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
-      ${h['問題'] ? '' : '<span class="tag nopdf">問題PDFなし</span>'}${h['解答'] ? '' : '<span class="tag">解答PDFなし</span>'}</div>
-      ${last ? `<div class="score">前回 ${last.score}/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : ''}`;
+    const card = document.createElement('button'); card.className = 'card' + (last ? ' done' : '');
+    const label = e.type === 'math' && e.subj !== 'IA' ? (e.subj === 'IIBC' ? 'ⅡBC ' : 'ⅡB ') : '';
+    card.innerHTML = `<div class="t">${label}${e.kind}試験</div>
+      <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
+      ${e.type === 'mc' && Object.keys((mcData(e.sub).ans || {})).length ? '<span class="tag x">解説</span>' : ''}
+      ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}</div>
+      ${last ? `<div class="score">前回 <b>${last.score}</b>/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : '<div class="score muted">未挑戦</div>'}`;
     card.onclick = () => openExam(e.id);
     el.appendChild(card);
   }
   if (!list.length) el.innerHTML = '<p class="muted">表示できる年度がありません。PDFを読み込んでください。</p>';
+}
+function sparkline(vals) {
+  if (vals.length < 2) return '';
+  const w = 140, h = 44, n = vals.length;
+  const pts = vals.map((v, i) => `${(i / (n - 1) * (w - 8) + 4).toFixed(1)},${(h - 4 - v / 100 * (h - 8)).toFixed(1)}`).join(' ');
+  const last = pts.split(' ').pop().split(',');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--red)" stroke-width="2" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="var(--red)"/></svg>`;
 }
 
 async function importPdfFiles(files) {
@@ -157,7 +217,9 @@ async function importPdfFiles(files) {
 function show(id) { $$('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
 
 async function openExam(id) {
-  S.examId = id; S.info = applyMeta(examInfo(id));
+  const info = examInfo(id);
+  if (info.type === 'mc') { try { await loadSubject(info.sub); } catch { toast('データを読み込めませんでした'); return; } }
+  S.examId = id; S.info = info.type === 'math' ? applyMeta(info) : info; graded = null; cur = null;
   $('#exam-title').textContent = S.info.title;
   show('exam');
   timer.load();
@@ -165,7 +227,7 @@ async function openExam(id) {
   renderSheet();
   await openDoc('問題');
 }
-function backHome() { saveAllInk(); timer.pause(); S.examId = null; S.pdf = null; $('#pages').innerHTML = ''; S.pages = []; show('home'); renderHome(); }
+function backHome() { saveAllInk(); timer.pause(); graded = null; S.examId = null; S.pdf = null; $('#pages').innerHTML = ''; S.pages = []; show('home'); renderHome(); }
 
 /* ================= PDF ビューア ================= */
 function docKey() { return `${S.examId}_${S.doc}`; }
@@ -190,7 +252,7 @@ async function openDoc(doc) {
   const data = await loadPdfData(doc);
   if (token !== S.loadToken) return;
   $('#no-pdf').classList.toggle('hidden', !!data);
-  $('#no-pdf p').textContent = `${S.info.fileName(doc)} がまだ読み込まれていません。`;
+  $('#no-pdf p').innerHTML = `${S.info.fileName(doc)} はまだ読み込まれていません。<br><small>PDFがなくても、右下の「マーク」から解答・採点・記録ができます。</small>`;
   const sizes = [];
   if (data) {
     try {
@@ -499,6 +561,9 @@ function getAns() { return KV.get(ansKey(), {}); }
 function setAns(a) { KV.set(ansKey(), a); }
 
 function renderSheet() {
+  $('#sheet').classList.toggle('mc', S.info.type === 'mc');
+  $('#btn-keyedit').classList.toggle('hidden', S.info.type === 'mc');
+  if (S.info.type === 'mc') return renderSheetMC();
   const body = $('#sheet-body'); body.innerHTML = '';
   const key = getKey(S.examId); const ans = getAns(); const info = S.info;
   $('#btn-grade').textContent = key ? '採点する' : '点数を記録';
@@ -534,6 +599,53 @@ function renderSheet() {
   $('#mark-count').textContent = `${filled}/${total}`;
 }
 
+/* ---- 選択式（政経・地理・理科基礎） ---- */
+const shortAns = a => /^\d$/.test(a) ? a : a.startsWith('解答番号') ? '※' : a.replace(/（.*）/, '');
+function renderSheetMC() {
+  const body = $('#sheet-body'); body.innerHTML = '';
+  const rows = mcRows(S.info); const ans = getAns(); const xs = (mcData(S.info.sub).x || {})[S.info.akey] || {};
+  $('#btn-grade').textContent = '採点する';
+  let filled = 0, lastD = 0, wrap = null;
+  for (const [n, d, st, a, p] of rows) {
+    if (d !== lastD) {
+      lastD = d; const g = graded?.perQ.find(q => q.n === d);
+      const maxQ = graded ? g?.max : null;
+      body.insertAdjacentHTML('beforeend', `<div class="q-head">第${d}問${g ? `<span class="qs">${g.got}/${maxQ}点</span>` : ''}</div>`);
+      wrap = document.createElement('div'); wrap.className = 'items'; body.appendChild(wrap);
+    }
+    const v = ans[`${d}:${n}`] ?? ''; if (v !== '') filled++;
+    const item = document.createElement('div'); item.className = 'item';
+    if (graded) item.classList.add(graded.okByNo[n] ? 'ok' : v === '' ? 'na' : 'ng');
+    item.innerHTML = `<button class="cell${cur && cur.k === String(n) ? ' cur' : ''}" data-q="${d}" data-k="${n}"><span class="k">${n}</span><span class="v">${v}</span></button>`
+      + (graded && !graded.okByNo[n] ? `<span class="ans">${shortAns(a)}</span>` : '')
+      + (graded && xs[n] ? `<button class="xbtn" data-n="${n}">解説</button>` : '')
+      + `<span class="pts">${/^\d+$/.test(p) ? p + '点' : p === '—' ? '' : '※'}</span>`;
+    $('.cell', item).onclick = () => selectCell(d, String(n));
+    const xb = $('.xbtn', item); if (xb) xb.onclick = () => showExplain(S.info, n, v);
+    wrap.appendChild(item);
+  }
+  $('#mark-count').textContent = `${filled}/${rows.length}`;
+  if (graded) body.insertAdjacentHTML('beforeend', '<p class="muted" style="margin-top:14px">「解説」で問題ごとの詳しい解説が読めます。※は条件つきの採点（正解表のとおりに採点しています）。</p>');
+}
+function gradeMC() {
+  const rows = mcRows(S.info); const ans = getAns(); const byNo = {};
+  for (const [n, d] of rows) byNo[n] = ans[`${d}:${n}`] ?? '';
+  const groups = MC.buildGroups(rows); const r = MC.gradeGroups(groups, byNo);
+  const dai = Object.fromEntries(rows.map(q => [q[0], q[1]]));
+  const perQ = [];
+  groups.forEach((g, i) => { const d = dai[g.nums[0]]; let q = perQ.find(x => x.n === d); if (!q) perQ.push(q = { n: d, got: 0, max: 0, chosen: true }); q.got += r.per[i].got; q.max += g.pts; });
+  const wrong = rows.filter(q => !r.okByNo[q[0]] && !(q[3].includes('又は'))).map(q => q[0]);
+  return { perQ, score: r.score, max: r.max, okByNo: r.okByNo, wrong, ans: byNo, note: '' };
+}
+async function showExplain(info, n, yours) {
+  try { await loadSubject(info.sub, 'x'); } catch { toast('解説を読み込めませんでした'); return; }
+  const row = (mcRows(info) || []).find(q => q[0] === +n); const x = ((mcData(info.sub).x || {})[info.akey] || {})[n];
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  openModal(`解答番号 ${n} の解説`, `<div class="ex-meta">${esc(info.title)}　第${row?.[1]}問　配点 ${esc(row?.[4])}</div>
+    <div class="ex-ans"><div><small>正解</small><b>${esc(row?.[3])}</b></div>${yours != null ? `<div><small>あなた</small><b class="${yours === row?.[3] ? 'okc' : 'ngc'}">${esc(yours || '—')}</b></div>` : ''}</div>
+    ${x ? `<h3 class="ex-t">${esc(x.t)}</h3><div class="ex-q">${esc(x.q)}</div><div class="ex-b">${String(x.b).split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>${x.k ? `<div class="ex-k"><b>ポイント</b>　${esc(x.k)}</div>` : ''}` : '<p class="muted">この問題の詳しい解説はまだありません。</p>'}`);
+}
+
 function renderSelfGrade(body) {
   const info = S.info; const nums = [...info.req, ...info.opt];
   const saved = KV.get('self:' + S.examId, {});
@@ -547,6 +659,7 @@ function renderSelfGrade(body) {
 }
 
 function orderList() {
+  if (S.info.type === 'mc') return mcRows(S.info).map(r => ({ q: r[1], k: String(r[0]) }));
   const key = getKey(S.examId); if (!key) return [];
   const out = []; for (const p of key.problems) for (const it of p.items) for (const k of it.s) out.push({ q: p.n, k });
   return out;
@@ -555,7 +668,7 @@ function selectCell(q, k) {
   cur = { q, k };
   $$('.cell').forEach(c => c.classList.toggle('cur', +c.dataset.q === q && c.dataset.k === k));
   $('#keypad').classList.remove('hidden'); $('#sheet').classList.add('kp');
-  $('#kp-label').textContent = `第${q}問　${k} に入る数`;
+  $('#kp-label').textContent = S.info.type === 'mc' ? `第${q}問　解答番号 ${k}` : `第${q}問　${k} に入る数`;
   const cell = $(`.cell[data-q="${q}"][data-k="${k}"]`);
   if (cell) requestAnimationFrame(() => cell.scrollIntoView({ block: 'nearest' }));
 }
@@ -623,24 +736,30 @@ function gradeExam() {
 }
 
 function doGrade() {
-  const key = getKey(S.examId);
+  const key = S.info.type === 'mc' ? true : getKey(S.examId);
   let rec;
-  if (!key) {
+  if (S.info.type === 'mc') {
+    graded = gradeMC();
+    rec = { date: Date.now(), score: graded.score, max: graded.max, perQ: graded.perQ.map(q => ({ n: q.n, got: q.got, max: q.max })), sec: Math.round(timer.elapsed()), wrong: graded.wrong, ans: graded.ans };
+    renderSheet();
+  } else if (!key) {
     const o = KV.get('self:' + S.examId, {});
     const nums = [...S.info.req, ...S.info.opt].filter(n => o[n] != null);
     if (!nums.length) { toast('大問ごとの点数を入力してください'); return; }
     rec = { date: Date.now(), score: nums.reduce((a, n) => a + o[n], 0), max: o.max || 100, perQ: nums.map(n => ({ n, got: o[n] })), sec: Math.round(timer.elapsed()), self: true };
   } else {
     graded = gradeExam();
-    rec = { date: Date.now(), score: graded.score, max: graded.max, perQ: graded.perQ.map(q => ({ n: q.n, got: q.got, max: q.max, chosen: q.chosen })), sec: Math.round(timer.elapsed()) };
+    const wrong = []; const kk = getKey(S.examId);
+    graded.perQ.forEach((q, qi) => { if (q.chosen) q.items.forEach((r, ii) => { if (!r.ok) wrong.push(`${q.n}:${kk.problems[qi].items[ii].s.join('')}`); }); });
+    rec = { date: Date.now(), score: graded.score, max: graded.max, perQ: graded.perQ.map(q => ({ n: q.n, got: q.got, max: q.max, chosen: q.chosen })), sec: Math.round(timer.elapsed()), wrong, ans: getAns() };
     renderSheet();
   }
   timer.pause();
   const hist = KV.get('hist:' + S.examId, []); hist.push(rec); KV.set('hist:' + S.examId, hist);
-  showResult(rec, graded?.note);
+  showResult(rec, graded?.note, hist.length - 1);
 }
 
-function showResult(rec, note) {
+function showResult(rec, note, idx) {
   const hist = KV.get('hist:' + S.examId, []);
   const m = Math.floor(rec.sec / 60), s = rec.sec % 60;
   const rows = rec.perQ.map(q => `<tr><td>第${q.n}問${q.chosen === false ? '（不採用）' : ''}</td><td class="r">${q.got}${q.max ? ` / ${q.max}` : ''}</td></tr>`).join('');
@@ -651,7 +770,12 @@ function showResult(rec, note) {
     ${note ? `<p class="muted">${note}</p>` : ''}
     <table class="score-table">${rows}</table>
     ${rec.self ? '' : '<p class="muted">マークシート上で、正解は緑、不正解は赤で表示しています（右に正解）。</p>'}
+    ${S.info.type === 'mc' && rec.wrong?.length ? `<h4>間違えた問題（タップで解説）</h4><div class="chips">${rec.wrong.map(n => `<button class="chip" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
+    <h4>ふりかえりメモ</h4><textarea id="rec-memo" class="memo" placeholder="時間配分、ケアレスミス、次にやること など">${(rec.memo || '').replace(/</g, '&lt;')}</textarea>
     <h4>これまでの記録</h4><table class="score-table">${past}</table>`);
+  const id = S.examId, info = S.info;
+  $('#rec-memo').oninput = e => { const h = KV.get('hist:' + id, []); if (h[idx]) { h[idx].memo = e.target.value; KV.set('hist:' + id, h); } };
+  $$('#modal-body .chip').forEach(c => c.onclick = () => showExplain(info, c.dataset.n, rec.ans?.[c.dataset.n]));
 }
 
 function openModal(title, html) { $('#modal-title').textContent = title; $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
@@ -675,13 +799,64 @@ function openKeyEditor() {
 function openSheet() { $('#sheet').classList.add('open'); $('#exam').classList.add('sheet-open'); if (window.innerWidth >= 900) setTimeout(layout, 250); }
 function closeSheet() { $('#sheet').classList.remove('open', 'kp'); $('#exam').classList.remove('sheet-open'); $('#keypad').classList.add('hidden'); cur = null; if (window.innerWidth >= 900) setTimeout(layout, 250); }
 
+/* ================= 記録 ================= */
+let recFilter = 'all';
+function fmtDate(t) { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+async function renderRecords() {
+  const all = allHist(); const pct = r => Math.round(r.score / r.max * 100);
+  // 科目ごとのまとめ
+  $('#rec-summary').innerHTML = SUBJECTS.map(sb => {
+    const hs = all.filter(h => subjOfId(h.id) === sb.key);
+    if (!hs.length) return `<div class="rs-card empty"><div class="rs-name">${sb.name}</div><div class="muted">まだ記録がありません</div></div>`;
+    const last = hs[hs.length - 1].rec;
+    return `<div class="rs-card"><div class="rs-name">${sb.name}</div>
+      <div class="rs-nums"><div><small>回数</small><b>${hs.length}</b></div><div><small>平均</small><b>${Math.round(hs.reduce((a, h) => a + pct(h.rec), 0) / hs.length)}%</b></div><div><small>最高</small><b>${Math.max(...hs.map(h => pct(h.rec)))}%</b></div><div><small>直近</small><b>${pct(last)}%</b></div></div>
+      ${sparkline(hs.slice(-20).map(h => pct(h.rec)))}</div>`;
+  }).join('');
+  $('#rec-filter').innerHTML = [['all', 'すべて'], ...SUBJECTS.map(x => [x.key, x.short])].map(([k, l]) => `<button data-f="${k}" class="${recFilter === k ? 'on' : ''}">${l}</button>`).join('');
+  $$('#rec-filter button').forEach(b => b.onclick = () => { recFilter = b.dataset.f; renderRecords(); });
+  const list = all.filter(h => recFilter === 'all' || subjOfId(h.id) === recFilter).reverse();
+  const el = $('#rec-list');
+  if (!list.length) { el.innerHTML = '<p class="muted">まだ記録がありません。過去問を解いて「採点する」を押すと、ここに残ります。</p>'; return; }
+  for (const h of list) if (SUBJ[subjOfId(h.id)].type === 'mc') { try { await loadSubject(subjOfId(h.id)); } catch {} }
+  el.innerHTML = list.map(({ id, rec }) => {
+    const info = examInfo(id); const p = pct(rec);
+    const wrong = rec.wrong || [];
+    return `<div class="rec-card" data-id="${id}" data-date="${rec.date}">
+      <div class="rc-top"><span class="rc-subj">${SUBJ[info.sub].short}</span><b class="rc-title">${info.title}</b><span class="rc-date">${fmtDate(rec.date)}</span></div>
+      <div class="rc-mid"><div class="rc-score"><b>${rec.score}</b>/${rec.max}点 <span class="rc-pct">${p}%</span></div>
+        <div class="rc-bar"><i style="width:${p}%"></i></div>
+        <div class="muted rc-sub">${rec.sec ? `${Math.floor(rec.sec / 60)}分${rec.sec % 60}秒` : ''}${rec.self ? '・自己採点' : ''}${rec.perQ?.length ? '　' + rec.perQ.filter(q => q.chosen !== false).map(q => `第${q.n}問 ${q.got}${q.max ? '/' + q.max : ''}`).join('・') : ''}</div></div>
+      ${wrong.length ? `<div class="rc-wrong"><small>間違えた問題</small><div class="chips">${wrong.map(w => info.type === 'mc' ? `<button class="chip" data-n="${w}">${w}</button>` : `<span class="chip plain">第${w.replace(':', '問 ')}</span>`).join('')}</div></div>` : ''}
+      ${rec.memo ? `<div class="rc-memo">${rec.memo.replace(/</g, '&lt;')}</div>` : ''}
+      <div class="rc-actions"><button class="btn small rc-open">この回を開く</button><button class="btn small rc-memo-btn">メモ</button><button class="btn small danger rc-del">削除</button></div>
+    </div>`;
+  }).join('');
+  $$('.rec-card', el).forEach(card => {
+    const id = card.dataset.id, date = +card.dataset.date, info = examInfo(id);
+    const getRec = () => KV.get('hist:' + id, []).find(r => r.date === date);
+    $$('.chip[data-n]', card).forEach(c => c.onclick = () => showExplain(info, c.dataset.n, getRec()?.ans?.[c.dataset.n]));
+    $('.rc-open', card).onclick = () => openExam(id);
+    $('.rc-memo-btn', card).onclick = () => {
+      openModal('ふりかえりメモ', `<p class="muted">${info.title}（${fmtDate(date)}）</p><textarea id="memo-edit" class="memo">${(getRec()?.memo || '').replace(/</g, '&lt;')}</textarea><div class="row"><button class="btn primary" id="memo-save">保存</button></div>`);
+      $('#memo-save').onclick = () => { const h = KV.get('hist:' + id, []); const r = h.find(x => x.date === date); if (r) { r.memo = $('#memo-edit').value; KV.set('hist:' + id, h); } closeModal(); renderRecords(); };
+    };
+    $('.rc-del', card).onclick = () => {
+      if (!confirm('この記録を削除しますか？')) return;
+      const h = KV.get('hist:' + id, []).filter(r => r.date !== date);
+      if (h.length) KV.set('hist:' + id, h); else KV.del('hist:' + id);
+      renderRecords();
+    };
+  });
+}
+
 /* ================= データの書き出し・読み込み ================= */
 async function exportData() {
   const kv = {}; for (const k of Object.keys(localStorage)) if (k.startsWith('kt:')) kv[k] = localStorage.getItem(k);
   const ink = await DB.entries('ink');
   const blob = new Blob([JSON.stringify({ v: 1, kv, ink })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-  a.download = `kyote-math-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  a.download = `kyote-taisaku-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 async function importData(file) {
@@ -689,7 +864,7 @@ async function importData(file) {
     const d = JSON.parse(await file.text());
     for (const [k, v] of Object.entries(d.kv || {})) localStorage.setItem(k, v);
     for (const [k, v] of d.ink || []) await DB.put('ink', k, v);
-    toast('データを読み込みました'); renderHome();
+    toast('バックアップから戻しました'); renderHome(); if ($('#records').classList.contains('active')) renderRecords();
   } catch { toast('読み込めませんでした'); }
 }
 
@@ -703,13 +878,14 @@ function bind() {
   $('#btn-load').onclick = () => $('#file-input').click();
   $('#btn-load2').onclick = () => $('#file-input').click();
   $('#file-input').onchange = e => { importPdfFiles([...e.target.files]); e.target.value = ''; };
-  $$('#subj-filter button').forEach(b => { b.classList.toggle('on', b.dataset.v === subjFilter); b.onclick = () => { subjFilter = b.dataset.v; KV.set('subjFilter', subjFilter); $$('#subj-filter button').forEach(x => x.classList.toggle('on', x === b)); renderHome(); }; });
   $('#only-key').onchange = renderHome;
   $('#btn-export').onclick = exportData;
   $('#btn-import').onclick = () => $('#import-input').click();
   $('#import-input').onchange = e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; };
 
   $('#btn-back').onclick = backHome;
+  $('#btn-records').onclick = () => { show('records'); renderRecords(); };
+  $('#btn-rec-back').onclick = () => { show('home'); renderHome(); };
   $$('.doc-tabs button').forEach(b => b.onclick = () => { if (S.doc !== b.dataset.doc) openDoc(b.dataset.doc); });
   $$('.tool').forEach(b => b.onclick = () => { S.tool = b.dataset.tool; $$('.tool').forEach(x => x.classList.toggle('on', x === b)); $('#viewer').classList.toggle('erasing', S.tool === 'eraser'); });
   $$('.sw').forEach(b => b.onclick = () => { S.color = b.dataset.color; $$('.sw').forEach(x => x.classList.toggle('on', x === b)); if (S.tool === 'eraser') $('.tool[data-tool=pen]').click(); });
