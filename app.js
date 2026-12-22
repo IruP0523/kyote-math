@@ -324,7 +324,7 @@ async function openDoc(doc) {
   layout();
   const pos = KV.get('scroll:' + docKey());
   requestAnimationFrame(() => { const v = $('#viewer');
-    if (isHoriz()) v.scrollLeft = pos != null && typeof pos === 'object' ? pos.h * v.scrollWidth : v.scrollWidth;
+    if (isHoriz()) v.scrollLeft = pos != null && typeof pos === 'object' ? pos.h * v.scrollWidth : (isRTL() ? v.scrollWidth : 0);
     else if (pos != null) v.scrollTop = (typeof pos === 'object' ? pos.v : pos) * v.scrollHeight; });
 }
 
@@ -345,16 +345,19 @@ function addPageEl(sz, i, strokes) {
 }
 
 // 横並び（右から左へ。国語は縦書きなので既定で横並び）
-const horizKey = () => 'horiz:' + (S.info?.sub || '');
-function isHoriz() { return KV.get(horizKey(), S.info?.sub === 'koku'); }
+// 国語（縦書き）は右から左へ、それ以外（数学など）は左から右へ。数学は既定で横並び
+const curSk = () => S.examId ? subjOfId(S.examId) : '';
+const horizKey = () => 'horiz:' + curSk();
+const isRTL = () => curSk() === 'koku';
+function isHoriz() { return KV.get(horizKey(), ['koku', 'IA', 'IIB'].includes(curSk())); }
 function updateHorizBtn() { const b = $('#btn-horiz'); if (b) b.textContent = isHoriz() ? '⇅ 縦並び' : '⇄ 横並び'; }
 function baseWidth() { const v = $('#viewer'); return Math.min(v.clientWidth - 16, 1100); }
 function layout() {
   const bw = baseWidth(); const hz = isHoriz(); const v = $('#viewer');
-  $('#pages').classList.toggle('horiz', hz); updateHorizBtn();
+  $('#pages').classList.toggle('horiz', hz); $('#pages').classList.toggle('ltr', hz && !isRTL()); updateHorizBtn();
   const bh = Math.max(200, v.clientHeight - 28);
   for (const p of S.pages) {
-    if (hz) { p.cssH = Math.round(bh * S.zoom); p.cssW = Math.round(p.cssH * p.w / p.h); p.div.style.order = S.pages.length - p.idx; }
+    if (hz) { p.cssH = Math.round(bh * S.zoom); p.cssW = Math.round(p.cssH * p.w / p.h); p.div.style.order = isRTL() ? S.pages.length - p.idx : p.idx; }
     else { p.cssW = Math.round(bw * S.zoom); p.cssH = Math.round(p.cssW * p.h / p.w); p.div.style.order = ''; }
     p.div.style.width = p.cssW + 'px'; p.div.style.height = p.cssH + 'px';
     if (p.rendered) { p.rendered = false; if (p.visible) renderPage(p); }
@@ -1110,7 +1113,7 @@ function bind() {
   $('#btn-horiz').onclick = () => {
     const v = $('#viewer'); const was = isHoriz();
     KV.set(horizKey(), !was); layout();
-    requestAnimationFrame(() => { if (!was) v.scrollLeft = v.scrollWidth; else v.scrollTop = 0; });
+    requestAnimationFrame(() => { if (!was) v.scrollLeft = isRTL() ? v.scrollWidth : 0; else v.scrollTop = 0; });
   };
   $('#btn-addpage').onclick = () => {
     const k = 'extra:' + docKey(); KV.set(k, KV.get(k, 0) + 1);

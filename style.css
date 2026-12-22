@@ -296,3 +296,8 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 .ex-dai { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; padding-bottom: 2px; }
 .ex-dai button { flex: none; border: none; background: var(--pale); color: var(--navy); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700; }
 .ex-dai button.on { background: var(--red); color: #fff; }
+/* 横並びのときはページをすき間なくつなげて表示 */
+.pages.horiz { gap: 0; }
+.pages.horiz .page { box-shadow: none; border-left: 1px solid #ddd; }
+.pages.horiz .page:first-child { border-left: 0; }
+.pages.horiz.ltr { justify-content: flex-start; }
