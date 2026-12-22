@@ -289,3 +289,10 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 .ex-sec.on .ex-t { color: var(--red); }
 /* 横並び（右から左。国語の縦書き用） */
 .pages.horiz { flex-direction: row; align-items: center; width: max-content; min-width: 100%; justify-content: flex-end; padding: 12px 12px 12px; box-sizing: border-box; min-height: 100%; }
+.q-head .qx { margin-left: 8px; border: 1px solid var(--navy); background: var(--card); color: var(--navy); border-radius: 7px; font-size: 12px; font-weight: 700; padding: 1px 8px; vertical-align: 1px; }
+.sheet-foot { flex-wrap: wrap; }
+.sheet-foot .btn { padding-left: 10px; padding-right: 10px; }
+.sheet-foot .btn.hidden { display: none; }
+.ex-dai { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; padding-bottom: 2px; }
+.ex-dai button { flex: none; border: none; background: var(--pale); color: var(--navy); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700; }
+.ex-dai button.on { background: var(--red); color: #fff; }
