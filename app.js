@@ -79,7 +79,7 @@ const SUBJECTS = [
 const SUBJ = Object.fromEntries(SUBJECTS.map(x => [x.key, x]));
 const subjOfId = id => { const p = id.split('_')[0]; return SUBJ[p] ? p : (id.split('_')[1] === 'IA' ? 'IA' : 'IIB'); };
 
-const MX_IDS = ['2026_IA_本', '2026_IIBC_本']; // 数学の解説がある回
+const MX_IDS = window.MX_IDS || []; // 数学の解説がある回（data/mx_ids.js）
 const loaded = {};
 function loadScript(src) {
   return loaded[src] ||= new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => { delete loaded[src]; rej(new Error(src)); }; document.head.appendChild(sc); });
