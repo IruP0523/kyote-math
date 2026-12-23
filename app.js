@@ -69,8 +69,8 @@ const syncSoon = () => window.Sync?.soon();
 const SUBJECTS = [
   { key: 'IA', name: '数学ⅠA', short: 'ⅠA', type: 'math' },
   { key: 'IIB', name: '数学ⅡB・C', short: 'ⅡB', type: 'math' },
-  // 国語：2025年度から第3問（実用文）が加わり5題・90分。解説データはまだない（x: false）
-  { key: 'koku', name: '国語', short: '国語', type: 'mc', pdf: '国語', re: /国語/, time: y => y >= 2025 ? 90 : 80, dai: y => y >= 2025 ? 5 : 4, full: 200, x: false },
+  // 国語：2025年度から第3問（実用文）が加わり5題・90分。解説は年度ごとに追加中（data/koku_ans.js の xkeys が解説のある回）
+  { key: 'koku', name: '国語', short: '国語', type: 'mc', pdf: '国語', re: /国語/, time: y => y >= 2025 ? 90 : 80, dai: y => y >= 2025 ? 5 : 4, full: 200 },
   { key: 'seikei', name: '政治・経済', short: '政経', type: 'mc', pdf: '政治経済', re: /政治経済|政治・経済|政経/, time: 60 },
   { key: 'geo', name: '地理', short: '地理', type: 'mc', pdf: '地理', re: /地理/, time: 60 },
   { key: 'chi', name: '地学基礎', short: '地学', type: 'mc', pdf: '地学基礎', re: /地学基礎/, time: 30 },
@@ -202,7 +202,7 @@ async function renderHome() {
     const label = e.type === 'math' && e.subj !== 'IA' ? (e.subj === 'IIBC' ? 'ⅡBC ' : 'ⅡB ') : '';
     card.innerHTML = `<div class="t">${label}${e.kind}試験</div>
       <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
-      ${(e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e)) || (e.type === 'math' && MX_IDS.includes(e.id)) ? '<span class="tag x">解説</span>' : ''}
+      ${(e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e) && (!mcData(e.sub).xkeys || mcData(e.sub).xkeys.includes(e.akey))) || (e.type === 'math' && MX_IDS.includes(e.id)) ? '<span class="tag x">解説</span>' : ''}
       ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}</div>
       ${last ? `<div class="score">前回 <b>${last.score}</b>/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : '<div class="score muted">未挑戦</div>'}`;
     card.onclick = () => openExam(e.id);
