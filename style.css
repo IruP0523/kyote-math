@@ -301,3 +301,15 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 .pages.horiz .page { box-shadow: none; border-left: 1px solid #ddd; }
 .pages.horiz .page:first-child { border-left: 0; }
 .pages.horiz.ltr { justify-content: flex-start; }
+
+/* 全国平均点 */
+.card .avg { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.avg-cmp { text-align: center; margin: 4px 0 8px; font-size: 15px; }
+.avg-cmp .up { color: #1a7f4b; } .avg-cmp .down { color: var(--red); }
+.avg-g { margin-bottom: 8px; } .avg-g small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+.avg-g .seg button { padding: 5px 9px; font-size: 13px; }
+.avg-sum { margin: 12px 0 4px; font-size: 14px; }
+.avg-table td { padding: 5px 4px; }
+.avg-table .avg-nm { font-size: 11px; }
+.avg-bar { width: 42%; } .avg-bar i { display: block; height: 10px; border-radius: 5px; background: var(--navy2, #1f2f6b); opacity: .55; }
+.avg-bar i.hi { background: #2a62d6; opacity: .9; } .avg-bar i.lo { background: var(--red); opacity: .85; }

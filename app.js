@@ -120,6 +120,39 @@ function examInfo(id) {
 function mcRows(info) { return (mcData(info.sub).ans || {})[info.akey]?.q || null; }
 function hasAutoKey(info) { return info.type === 'mc' ? !!mcRows(info) : !!keySource(info.id); }
 
+/* ================= 全国平均点（本試験のみ・data/avg.js） ================= */
+const AVG = window.AVG || { data: {}, names: {}, full: {}, groups: [] };
+const AVG_OF = { IA: '数学ⅠA', IIB: '数学ⅡB・C', koku: '国語', seikei: '政治・経済', geo: '地理', chi: '地学基礎', bio: '生物基礎' };
+const avgFull = n => AVG.full[n] || 100;
+const avgName = (n, y) => (AVG.names[n] || []).find(([u]) => y <= u)?.[1] || n;
+function examAvg(info) { // 追試験の平均点は公表されていない
+  if (!info || info.kind !== '本') return null;
+  const n = AVG_OF[info.sub]; const v = n && AVG.data[n]?.[info.year];
+  return v == null ? null : { v, full: avgFull(n), name: avgName(n, info.year) };
+}
+const fmtAvg = v => v.toFixed(2).replace(/\.?0+$/, '');
+function avgCompare(info, rec) {
+  const a = examAvg(info); if (!a) return '';
+  if (rec.max === a.full) { const d = rec.score - a.v; return `全国平均 <b>${fmtAvg(a.v)}</b>点（あなた <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '＋' : '−'}${fmtAvg(Math.abs(d))}</b>点）`; }
+  const d = Math.round(rec.score / rec.max * 100 - a.v / a.full * 100);
+  return `全国平均 <b>${fmtAvg(a.v)}</b>/${a.full}点（得点率 ${d >= 0 ? '＋' : '−'}${Math.abs(d)}ポイント）`;
+}
+let avgSel = null;
+function openAvgTable(name) {
+  avgSel = name || avgSel || AVG_OF[curSubj] || '数学ⅠA';
+  const d = AVG.data[avgSel] || {}, full = avgFull(avgSel);
+  const ys = Object.keys(d).map(Number).sort((a, b) => b - a), vals = ys.map(y => d[y]);
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length, mx = Math.max(...vals), mn = Math.min(...vals);
+  const rows = ys.map(y => { const v = d[y], nm = avgName(avgSel, y); return `<tr><td>${y}${y >= 2021 ? '' : '<small class="muted"> セ</small>'}</td>
+    <td class="muted avg-nm">${nm !== avgSel ? nm : ''}</td><td class="avg-bar"><i style="width:${v / full * 100}%" class="${v === mx ? 'hi' : v === mn ? 'lo' : ''}"></i></td><td class="r"><b>${fmtAvg(v)}</b></td></tr>`; }).join('');
+  openModal('全国平均点（本試験）', `
+    ${AVG.groups.map(([g, ns]) => `<div class="avg-g"><small>${g}</small><div class="seg">${ns.map(n => `<button data-a="${n}" class="${n === avgSel ? 'on' : ''}">${n}</button>`).join('')}</div></div>`).join('')}
+    <p class="avg-sum"><b>${avgSel}</b>（${full}点満点）　${ys.length}回の平均 <b>${fmtAvg(Math.round(mean * 100) / 100)}</b>点・最高 ${fmtAvg(mx)}（${ys[vals.indexOf(mx)]}）・最低 ${fmtAvg(mn)}（${ys[vals.indexOf(mn)]}）</p>
+    <table class="score-table avg-table">${rows}</table>
+    <p class="muted">大学入試センター公表の本試験の平均点（出典：受験の月「共通テスト平均点推移」）。追試験の平均点は公表されていません。得点調整があった年は2015年が調整後、2021・2023年が調整前の値です。「セ」はセンター試験。</p>`);
+  $$('#modal-body [data-a]').forEach(b => b.onclick = () => { openAvgTable(b.dataset.a); $('#modal-body').scrollTop = 0; });
+}
+
 /* ================= 解答キー =================
  * 書式（1行1項目）:  記号 正解 配点 [u] [e] [if=記号...]
  *   [1]        → 第1問の開始
@@ -204,7 +237,8 @@ async function renderHome() {
       <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
       ${(e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e) && (!mcData(e.sub).xkeys || mcData(e.sub).xkeys.includes(e.akey))) || (e.type === 'math' && MX_IDS.includes(e.id)) ? '<span class="tag x">解説</span>' : ''}
       ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}</div>
-      ${last ? `<div class="score">前回 <b>${last.score}</b>/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : '<div class="score muted">未挑戦</div>'}`;
+      ${last ? `<div class="score">前回 <b>${last.score}</b>/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : '<div class="score muted">未挑戦</div>'}
+      ${examAvg(e) ? `<div class="avg">全国平均 ${fmtAvg(examAvg(e).v)}点</div>` : ''}`;
     card.onclick = () => openExam(e.id);
     el.appendChild(card);
   }
@@ -894,6 +928,7 @@ function showResult(rec, note, idx) {
   const past = hist.slice(-8).reverse().map(r => `<tr><td>${new Date(r.date).toLocaleDateString('ja-JP')}</td><td class="r">${r.score}/${r.max}点</td><td class="r muted">${r.sec ? Math.round(r.sec / 60) + '分' : ''}</td></tr>`).join('');
   openModal(Date.now() - rec.date > 60000 ? `前回の結果（${new Date(rec.date).toLocaleDateString('ja-JP')}）` : '採点結果', `
     <div class="big-score">${rec.score}<small> / ${rec.max}点</small></div>
+    ${avgCompare(S.info, rec) ? `<p class="avg-cmp">${avgCompare(S.info, rec)}</p>` : ''}
     <p class="muted" style="text-align:center">かかった時間 ${m}分${s}秒 ／ 試験時間 ${S.info.time}分</p>
     ${note ? `<p class="muted">${note}</p>` : ''}
     <table class="score-table">${rows}</table>
@@ -1033,7 +1068,7 @@ async function renderRecords() {
       <div class="rc-top"><span class="rc-subj">${SUBJ[info.sub].short}</span><b class="rc-title">${info.title}</b><span class="rc-date">${fmtDate(rec.date)}</span></div>
       <div class="rc-mid"><div class="rc-score"><b>${rec.score}</b>/${rec.max}点 <span class="rc-pct">${p}%</span></div>
         <div class="rc-bar"><i style="width:${p}%"></i></div>
-        <div class="muted rc-sub">${rec.sec ? `${Math.floor(rec.sec / 60)}分${rec.sec % 60}秒` : ''}${rec.self ? '・自己採点' : ''}${rec.perQ?.length ? '　' + rec.perQ.filter(q => q.chosen !== false).map(q => `第${q.n}問 ${q.got}${q.max ? '/' + q.max : ''}`).join('・') : ''}</div></div>
+        <div class="muted rc-sub">${rec.sec ? `${Math.floor(rec.sec / 60)}分${rec.sec % 60}秒` : ''}${rec.self ? '・自己採点' : ''}${examAvg(info) ? `・全国平均 ${fmtAvg(examAvg(info).v)}点` : ''}${rec.perQ?.length ? '　' + rec.perQ.filter(q => q.chosen !== false).map(q => `第${q.n}問 ${q.got}${q.max ? '/' + q.max : ''}`).join('・') : ''}</div></div>
       ${wrong.length ? `<div class="rc-wrong"><small>間違えた問題</small><div class="chips">${wrong.map(w => info.type === 'mc' ? `<button class="chip" data-n="${w}">${w}</button>` : (MX_IDS.includes(id) ? `<button class="chip" data-w="${w}">第${w.replace(':', '問 ')}</button>` : `<span class="chip plain">第${w.replace(':', '問 ')}</span>`)).join('')}</div></div>` : ''}
       ${rec.memo ? `<div class="rc-memo">${rec.memo.replace(/</g, '&lt;')}</div>` : ''}
       <div class="rc-actions"><button class="btn small rc-open">この回を開く</button>${hasExplain(id) ? '<button class="btn small rc-x">解説</button>' : ''}<button class="btn small rc-memo-btn">メモ</button><button class="btn small danger rc-del">削除</button></div>
@@ -1101,6 +1136,7 @@ function bind() {
   $('#import-input').onchange = e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; };
 
   $('#btn-back').onclick = backHome;
+  $('#btn-avg').onclick = () => openAvgTable(AVG_OF[curSubj]);
   $('#btn-records').onclick = () => { show('records'); renderRecords(); };
   $('#btn-rec-back').onclick = () => { show('home'); renderHome(); };
   $$('.doc-tabs button').forEach(b => b.onclick = () => { if (S.doc !== b.dataset.doc) openDoc(b.dataset.doc); });
