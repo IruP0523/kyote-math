@@ -1,5 +1,5 @@
 // オフラインでも使えるようにアプリ本体とPDF.jsをキャッシュ
-const CACHE = 'kyote-taisaku-v19';
+const CACHE = 'kyote-taisaku-v20';
 const CORE = ['./', 'index.html', 'style.css', 'app.js', 'sync.js', 'keys.js', 'data/mx_ids.js', 'data/avg.js', 'grade_mc.js', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
