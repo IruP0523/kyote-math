@@ -71,6 +71,8 @@ const SUBJECTS = [
   { key: 'IIB', name: '数学ⅡB・C', short: 'ⅡB', type: 'math' },
   // 国語：2025年度から第3問（実用文）が加わり5題・90分。解説は年度ごとに追加中（data/koku_ans.js の xkeys が解説のある回）
   { key: 'koku', name: '国語', short: '国語', type: 'mc', pdf: '国語', re: /国語/, time: y => y >= 2025 ? 90 : 80, dai: y => y >= 2025 ? 5 : 4, full: 200 },
+  // 英語リスニング：音声(mp3)とスクリプトPDFも端末で読み込む（lis.js）。2020年度まで50点満点、2021年度から100点満点
+  { key: 'lis', name: '英語リスニング', short: 'リスニング', type: 'mc', pdf: '英語リスニング', re: /リスニング/, time: 30, full: y => y >= 2021 ? 100 : 50, dai: y => y >= 2021 ? 6 : 4 },
   { key: 'seikei', name: '政治・経済', short: '政経', type: 'mc', pdf: '政治経済', re: /政治経済|政治・経済|政経/, time: 60 },
   { key: 'geo', name: '地理', short: '地理', type: 'mc', pdf: '地理', re: /地理/, time: 60 },
   { key: 'chi', name: '地学基礎', short: '地学', type: 'mc', pdf: '地学基礎', re: /地学基礎/, time: 30 },
@@ -92,7 +94,12 @@ function parseFileName(name) {
   const m = n.match(/(\d{4}).*?数学(IIBC|IIB|IA|I・A|II・B)[_・-]?.*?(本試|追試|本|追).*?(問題|解答)/i)
     || n.match(/(\d{4})[_-](IIBC|IIB|IA)[_-](本|追)[_-](問題|解答)/i);
   if (m) return { id: `${m[1]}_${m[2].replace('・', '').toUpperCase()}_${m[3][0]}`, doc: m[4] };
-  const y = n.match(/(\d{4})/), k = n.match(/(本試|追試)/), d = n.match(/(問題|解答)/);
+  const y = n.match(/(\d{4})/), k = n.match(/(本試|追試)/);
+  if (y && k && SUBJ.lis.re.test(n)) { // リスニングは 問題・解答・スクリプト・音声。大問ごとに分かれた解答・スクリプト（第1問〜第4問）にも対応
+    const part = n.match(/第(\d)問/), ld = /\.(mp3|m4a|wav)$/i.test(n) || /音声/.test(n) ? '音声' : /スクリプト/.test(n) ? 'スクリプト' : (n.match(/(問題|解答)/) || [])[1];
+    return ld ? { id: `lis_${y[1]}_${k[1][0]}`, doc: ld + (part && ld !== '音声' ? '@' + part[1] : '') } : null;
+  }
+  const d = n.match(/(問題|解答)/);
   if (!y || !k || !d) return null;
   const sub = SUBJECTS.find(x => x.type === 'mc' && x.re.test(n));
   return sub ? { id: `${sub.key}_${y[1]}_${k[1][0]}`, doc: d[1] } : null;
@@ -103,7 +110,7 @@ function examInfo(id) {
     const [, y, kind] = id.split('_'); const sb = SUBJ[sk];
     const req = sb.dai ? Array.from({ length: sb.dai(+y) }, (_, i) => i + 1) : [1, 2, 3, 4, 5, 6]; // 正解データがない年度の自己採点用
     return { id, type: 'mc', sub: sk, year: +y, kind, req, opt: [], choose: 0, time: typeof sb.time === 'function' ? sb.time(+y) : sb.time, akey: `${y}_${kind === '本' ? 'hon' : 'tsui'}`,
-      title: `${y} ${sb.name} ${kind}試験`, short: `${y} ${kind}試験`, fileName: doc => `${y}_${sb.pdf}_${kind}試験_${doc}.pdf` };
+      title: `${y} ${sb.name} ${kind}試験`, short: `${y} ${kind}試験`, fileName: doc => `${y}_${sb.pdf}_${kind}試験_${doc}.${doc === '音声' ? 'mp3' : 'pdf'}` };
   }
   const [y, subj, kind] = id.split('_'); const year = +y;
   let req = [1, 2], opt = [3, 4, 5], choose = 2, time = 60;
@@ -122,12 +129,12 @@ function hasAutoKey(info) { return info.type === 'mc' ? !!mcRows(info) : !!keySo
 
 /* ================= 全国平均点（本試験のみ・data/avg.js） ================= */
 const AVG = window.AVG || { data: {}, names: {}, full: {}, groups: [] };
-const AVG_OF = { IA: '数学ⅠA', IIB: '数学ⅡB・C', koku: '国語', seikei: '政治・経済', geo: '地理', chi: '地学基礎', bio: '生物基礎' };
+const AVG_OF = { IA: '数学ⅠA', IIB: '数学ⅡB・C', koku: '国語', lis: '英語リスニング', seikei: '政治・経済', geo: '地理', chi: '地学基礎', bio: '生物基礎' };
 const avgFull = n => AVG.full[n] || 100;
 const avgName = (n, y) => (AVG.names[n] || []).find(([u]) => y <= u)?.[1] || n;
 function examAvg(info) { // 追試験の平均点は公表されていない
   if (!info || info.kind !== '本') return null;
-  const n = AVG_OF[info.sub]; const v = n && AVG.data[n]?.[info.year];
+  const n = info.sub === 'lis' && info.year <= 2020 ? '英語（リスニング旧）' : AVG_OF[info.sub]; const v = n && AVG.data[n]?.[info.year];
   return v == null ? null : { v, full: avgFull(n), name: avgName(n, info.year) };
 }
 const fmtAvg = v => v.toFixed(2).replace(/\.?0+$/, '');
@@ -204,7 +211,7 @@ async function renderHome() {
   const sb = SUBJ[curSubj];
   const pdfKeys = await DB.keys('pdf').catch(() => []);
   const have = {};
-  for (const k of pdfKeys) { const m = k.match(/^(.+)_(問題|解答)$/); if (m) (have[m[1]] ||= {})[m[2]] = true; }
+  for (const k of pdfKeys) { const m = k.match(/^(.+)_(問題|解答|スクリプト|音声)(?:@\d)?$/); if (m) (have[m[1]] ||= {})[m[2]] = true; }
   $('#load-hint').classList.toggle('hidden', pdfKeys.length > 0);
   let ids;
   if (sb.type === 'mc') {
@@ -236,7 +243,7 @@ async function renderHome() {
     card.innerHTML = `<div class="t">${label}${e.kind}試験</div>
       <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
       ${(e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e) && (!mcData(e.sub).xkeys || mcData(e.sub).xkeys.includes(e.akey))) || (e.type === 'math' && MX_IDS.includes(e.id)) ? '<span class="tag x">解説</span>' : ''}
-      ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}</div>
+      ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}${h['音声'] ? '<span class="tag">音声</span>' : ''}</div>
       ${last ? `<div class="score">前回 <b>${last.score}</b>/${last.max}点${best !== last.score ? `・最高 ${best}点` : ''}</div>` : '<div class="score muted">未挑戦</div>'}
       ${examAvg(e) ? `<div class="avg">全国平均 ${fmtAvg(examAvg(e).v)}点</div>` : ''}`;
     card.onclick = () => openExam(e.id);
@@ -263,12 +270,12 @@ async function importPdfFiles(files) {
     try { await DB.put('pdf', `${p.id}_${p.doc}`, await f.arrayBuffer()); ok++; }
     catch (e) { fail.push(f.name); console.warn('PDF保存失敗', f.name, e); }
   }
-  let msg = `${ok}件のPDFを保存しました`;
+  let msg = `${ok}件のファイルを保存しました`;
   if (bad.length) msg += `（判別できない: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? '…' : ''}）`;
   if (fail.length) msg += `。${fail.length}件は容量不足などで保存できませんでした`;
   toast(msg);
   renderHome();
-  if (S.examId) openDoc(S.doc);
+  if (S.examId) { openDoc(S.doc); window.Lis?.open(S.info); }
 }
 
 /* ================= 画面切替 ================= */
@@ -286,6 +293,8 @@ async function openExam(id) {
   restoreGraded();
   if (graded && info.type === 'mc' && SUBJ[info.sub].x !== false) await loadSubject(info.sub, 'x').catch(() => {});
   renderSheet();
+  $('#tab-script').classList.toggle('hidden', info.sub !== 'lis');
+  window.Lis?.open(S.info);
   await openDoc('問題');
 }
 // 前回採点したときから答えを変えていなければ、採点結果（○×・解説ボタン）をそのまま表示する
@@ -306,7 +315,7 @@ function showLastResult() {
   const hist = KV.get('hist:' + S.examId, []); if (!hist.length) { toast('まだ採点した記録がありません'); return; }
   showResult(hist[hist.length - 1], graded?.note, hist.length - 1);
 }
-function backHome() { saveAllInk(); syncSoon(); timer.pause(); graded = null; S.examId = null; S.pdf = null; $('#pages').innerHTML = ''; S.pages = []; show('home'); renderHome(); }
+function backHome() { window.Lis?.close(); saveAllInk(); syncSoon(); timer.pause(); graded = null; S.examId = null; S.pdf = null; $('#pages').innerHTML = ''; S.pages = []; show('home'); renderHome(); }
 
 /* ================= PDF ビューア ================= */
 function docKey() { return `${S.examId}_${S.doc}`; }
@@ -326,6 +335,15 @@ async function loadPdfData(doc) {
   return null;
 }
 
+// 大問ごとに分かれたPDF（2006年度リスニングの解答・スクリプト）は順につなげて1つの文書として開く
+async function loadPdfParts(doc) {
+  const one = await loadPdfData(doc); if (one) return [one];
+  if (S.info?.sub !== 'lis') return [];
+  const out = [], id = S.examId;
+  for (let i = 1; i <= 6; i++) { const v = await DB.get('pdf', `${id}_${doc}@${i}`).catch(() => null); if (v) out.push(new Uint8Array(v)); }
+  return out;
+}
+
 async function openDoc(doc) {
   saveAllInk();
   const token = ++S.loadToken;
@@ -333,18 +351,19 @@ async function openDoc(doc) {
   $$('.doc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.doc === doc));
   const pagesEl = $('#pages'); pagesEl.innerHTML = ''; S.pages = []; S.pdf = null;
   observer.disconnect();
-  const data = await loadPdfData(doc);
+  const parts = await loadPdfParts(doc);
   if (token !== S.loadToken) return;
-  $('#no-pdf').classList.toggle('hidden', !!data);
+  $('#no-pdf').classList.toggle('hidden', parts.length > 0);
   $('#no-pdf p').innerHTML = `${S.info.fileName(doc)} はまだ読み込まれていません。<br><small>PDFがなくても、右下の「マーク」から解答・採点・記録ができます。</small>`;
   const sizes = [];
-  if (data) {
+  for (const data of parts) {
+    let pdf;
     try {
-      S.pdf = await pdfjsLib.getDocument({ data, ...PDF_OPTS }).promise;
+      pdf = S.pdf = await pdfjsLib.getDocument({ data, ...PDF_OPTS }).promise;
     } catch (e) { toast('PDFを開けませんでした'); console.error(e); return; }
     if (token !== S.loadToken) return;
-    for (let i = 1; i <= S.pdf.numPages; i++) {
-      const pg = await S.pdf.getPage(i); const vp = pg.getViewport({ scale: 1 });
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const pg = await pdf.getPage(i); const vp = pg.getViewport({ scale: 1 });
       sizes.push({ w: vp.width, h: vp.height, pdfPage: pg });
     }
   }
@@ -760,16 +779,18 @@ async function openExplainBook(id, d, n) {
   const its = rows.filter(r => r[1] === d);
   const hist = KV.get('hist:' + id, []); const last = [...hist].reverse().find(r => r.ans);
   const yours = no => S.examId === id ? (getAns()[`${d}:${no}`] ?? last?.ans?.[no]) : last?.ans?.[no];
+  const lis = info.sub === 'lis' && await window.Lis?.prepare(info); // 音声があれば、解説からも聞ける
   const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   openModal(`第${d}問の解説`, `<div class="ex-meta">${esc(info.title)}</div>
     <div class="ex-dai">${dais.map(x => `<button data-d="${x}" class="${x === d ? 'on' : ''}">第${x}問</button>`).join('')}</div>
     <div class="ex-nav">${its.map(([no]) => `<button data-n="${no}" class="${+no === +n ? 'on' : ''}">${no}</button>`).join('')}</div>
     ${its.map(([no, , , a, p]) => { const x = xs[no]; const y = yours(no); return `<section class="ex-sec${+no === +n ? ' on' : ''}" id="exn-${no}">
-      <div class="ex-ans"><div><small>解答番号</small><b>${no}</b></div><div><small>正解</small><b>${esc(a)}</b></div>${y != null && y !== '' ? `<div><small>あなた</small><b class="${String(y) === String(a) ? 'okc' : 'ngc'}">${esc(y)}</b></div>` : ''}<div><small>配点</small><b>${esc(p)}</b></div></div>
+      <div class="ex-ans"><div><small>解答番号</small><b>${no}</b></div><div><small>正解</small><b>${esc(a)}</b></div>${y != null && y !== '' ? `<div><small>あなた</small><b class="${String(y) === String(a) ? 'okc' : 'ngc'}">${esc(y)}</b></div>` : ''}<div><small>配点</small><b>${esc(/^\d+（/.test(p) && info.sub === 'lis' ? p.replace(/（.*/, '') + '※' : p)}</b></div></div>${info.sub === 'lis' && /（/.test(p) ? `<p class="muted">※${esc(p.replace(/^\d+（|）$/g, ''))}で${esc(p.match(/^\d+/)[0])}点</p>` : ''}${lis ? `<button class="btn small lis-x" data-n="${no}">♪ この問題の音声</button>` : ''}
       ${x ? `<h3 class="ex-t">${esc(x.t)}</h3><div class="ex-q">${esc(x.q)}</div><div class="ex-b">${String(x.b).split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>${x.k ? `<div class="ex-k"><b>ポイント</b>　${esc(x.k)}</div>` : ''}` : '<p class="muted">この問題の詳しい解説はまだありません。</p>'}</section>`; }).join('')}`);
   const go = no => { $$('.ex-nav button').forEach(b => b.classList.toggle('on', b.dataset.n == no)); $$('.ex-sec').forEach(e => e.classList.toggle('on', e.id === 'exn-' + no)); $('#exn-' + no)?.scrollIntoView({ block: 'start' }); };
   $$('.ex-nav button').forEach(b => b.onclick = () => go(b.dataset.n));
   $$('.ex-dai button').forEach(b => b.onclick = () => openExplainBook(id, +b.dataset.d));
+  $$('.lis-x').forEach(b => b.onclick = () => window.Lis.toggleFrom(info, +b.dataset.n));
   if (n != null) requestAnimationFrame(() => go(n));
 }
 
@@ -821,14 +842,15 @@ async function showExplain(info, n, yours) {
     ${x ? `<h3 class="ex-t">${esc(x.t)}</h3><div class="ex-q">${esc(x.q)}</div><div class="ex-b">${String(x.b).split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>${x.k ? `<div class="ex-k"><b>ポイント</b>　${esc(x.k)}</div>` : ''}` : '<p class="muted">この問題の詳しい解説はまだありません。「解答」タブや問題PDFで見直してください。</p>'}`);
 }
 
+const fullOf = info => { const f = SUBJ[info.sub]?.full; return (typeof f === 'function' ? f(info.year) : f) || 100; };
 function renderSelfGrade(body) {
   const info = S.info; const nums = [...info.req, ...info.opt];
   const saved = KV.get('self:' + S.examId, {});
   body.innerHTML = `<p class="muted">この年度の解答キーは入っていません。上の「解答」タブで解答PDFを見ながら、大問ごとの点数を入れて記録できます。${info.type === 'mc' ? '' : '<br>「解答キー編集」でキーを入力すれば自動採点もできます。'}</p>
     <div class="selfgrade">${nums.map(n => `<label>第${n}問${info.opt.includes(n) ? '（選択）' : ''} <input type="number" inputmode="numeric" min="0" max="60" data-n="${n}" value="${saved[n] ?? ''}"> 点</label>`).join('')}
-    <label>満点 <input type="number" id="self-max" value="${saved.max ?? (SUBJ[info.sub]?.full || 100)}"></label></div>`;
+    <label>満点 <input type="number" id="self-max" value="${saved.max ?? fullOf(info)}"></label></div>`;
   $$('.selfgrade input', body).forEach(inp => inp.oninput = () => {
-    const o = {}; $$('.selfgrade input[data-n]', body).forEach(i => { if (i.value !== '') o[i.dataset.n] = +i.value; }); o.max = +$('#self-max').value || (SUBJ[info.sub]?.full || 100);
+    const o = {}; $$('.selfgrade input[data-n]', body).forEach(i => { if (i.value !== '') o[i.dataset.n] = +i.value; }); o.max = +$('#self-max').value || fullOf(info);
     KV.set('self:' + S.examId, o);
   });
 }
@@ -840,7 +862,7 @@ function orderList() {
   return out;
 }
 function selectCell(q, k) {
-  cur = { q, k };
+  cur = { q, k }; if (S.info.sub === 'lis') window.Lis?.focus(+k);
   $$('.cell').forEach(c => c.classList.toggle('cur', +c.dataset.q === q && c.dataset.k === k));
   $('#keypad').classList.remove('hidden'); $('#sheet').classList.add('kp');
   $('#kp-label').textContent = S.info.type === 'mc' ? `第${q}問　解答番号 ${k}` : `第${q}問　${k} に入る数`;
@@ -963,7 +985,7 @@ function showResult(rec, note, idx) {
 }
 
 function openModal(title, html) { $('#modal-title').textContent = title; $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
-function closeModal() { $('#modal').classList.add('hidden'); }
+function closeModal() { window.Lis?.modalClosed(); $('#modal').classList.add('hidden'); }
 
 function openKeyEditor() {
   const src = keySource(S.examId) || `# 例\n[1]\nア 3 2\nイウ -2 3\nエ 5 2 if=アイウ\n[2]\nアイ 13 4 u e\n`;
@@ -991,6 +1013,7 @@ function fmtDate(t) { const d = new Date(t); return `${d.getMonth() + 1}/${d.get
 function secLabel(sub, year, n) {
   if (sub === 'koku') return (year >= 2025 ? ['評論', '小説', '実用文', '古文', '漢文'] : ['評論', '小説', '古文', '漢文'])[n - 1] || `第${n}問`;
   if (sub === 'seikei') return `第${n}問（${year >= 2025 ? '公共，政経' : '旧課程'}）`;
+  if (sub === 'lis') return `第${n}問（${year >= 2021 ? '共通テスト' : 'センター'}）`;
   if (sub === 'geo') return `第${n}問（${year >= 2025 ? '地理総合，探究' : '地理B'}）`;
   return `第${n}問`;
 }

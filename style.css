@@ -19,6 +19,7 @@
   --s-IA: light-dark(#257de0, #338ced);
   --s-IIB: light-dark(#6a4ce2, #9887ef);
   --s-koku: light-dark(#f47230, #e76624);
+  --s-lis: light-dark(#0e9bb5, #22b3cf);
   --s-seikei: light-dark(#00b894, #00a888);
   --s-geo: light-dark(#008a17, #0aac23);
   --s-chi: light-dark(#f2a600, #d28e05);
@@ -317,3 +318,16 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 /* 書いている間は手のひらでスクロールしない */
 .viewer.inking { overflow: hidden; }
 .viewer.inking .page .ink { touch-action: none; }
+
+/* リスニングの音声 */
+.lis-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; background: var(--card); border-bottom: 1px solid var(--line); }
+.lis-bar .btn.small { min-height: 38px; white-space: nowrap; }
+.lis-bar select { height: 38px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 0 6px; font-size: 15px; font-weight: 700; }
+#lis-play { min-width: 96px; }
+.lis-time { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+#lis-seek { flex: 1 1 140px; min-width: 100px; height: 30px; accent-color: var(--red); }
+.lis-bar.empty > :not(#lis-msg) { display: none; }
+#exam.sheet-open .tools { flex-shrink: 0; }
+@media (min-width: 900px) { #exam.sheet-open .lis-bar { margin-right: 380px; } }
+.lis-x { margin: 6px 0 2px; } .lis-x.on { background: var(--navy); color: #fff; }
+.toolbar .timer { flex-shrink: 0; }

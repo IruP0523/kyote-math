@@ -23,7 +23,12 @@
       }
       // 同じ文字列の行がまとまっている → 1組
       const same = [rows[i]];
-      for (let j = i + 1; j < rows.length && (Z(rows[j][3]) === a && /順不同/.test(a) || Z(rows[j][4]) === p && /全部|両方|各/.test(p)); j++) same.push(rows[j]);
+      for (let j = i + 1; j < rows.length && (Z(rows[j][3]) === a && /順不同/.test(a) || Z(rows[j][4]) === p && /全部|両方|各/.test(p)); j++) {
+        // 「両方正解のみ」「4つ全部正解のみ」が続くとき（リスニングの問28・29と問30・31など）は、書いてある個数で区切る
+        const lim = /順不同/.test(a) ? 0 : /両方/.test(p) ? 2 : +(p.match(/(\d+)つ/) || [])[1] || 0;
+        if (lim && same.length >= lim) break;
+        same.push(rows[j]);
+      }
       if ((m = p.match(/^(\d+)（(\d+)・(\d+)両方正解で）$/))) { // 例: 15・16両方正解で3点（16は"—"）
         const nums = [+m[2], +m[3]]; nums.forEach(x => used.add(x));
         groups.push({ nums, pts: +m[1], kind: 'all', ans: nums.map(x => Z(byNo[x][3])), label: '両方正解で' + m[1] + '点' });
