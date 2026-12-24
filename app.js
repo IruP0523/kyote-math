@@ -1057,30 +1057,41 @@ function secLabel(sub, year, n) {
   return `第${n}問`;
 }
 const chartDay = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
+const diffTag = (d, unit = '') => `<span class="c-diff ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d > 0 ? '▲ ＋' : d < 0 ? '▼ −' : '± '}${Math.abs(d)}${unit}</span>`;
+/* 1科目分の折れ線。横は「解いた順」に等間隔（同じ日に何回解いても重ならない）。w は実際の幅なので文字は縮まない */
+function trendSvg(ps, sub, w, h, yLo, detail) {
+  const n = ps.length, L = detail ? 6 : 34, R = detail ? 6 : 44, T = detail ? 30 : 12, B = detail ? 42 : 22;
+  const step = (w - L - R) / (detail ? n : Math.max(1, n - 1));
+  const x = i => detail ? L + step * (i + .5) : n === 1 ? (L + w - R) / 2 : L + step * i, y = v => T + (100 - v) / (100 - yLo) * (h - T - B);
+  const col = `var(--s-${sub})`; let g = '';
+  for (let v = yLo; v <= 100; v += detail ? 20 : Math.max(20, (100 - yLo) / 2)) g += `<line class="cg" x1="${detail ? 0 : L - 6}" x2="${detail ? w : w - R + 6}" y1="${y(v)}" y2="${y(v)}"/>${detail ? '' : `<text class="ct" x="${L - 11}" y="${y(v) + 4}" text-anchor="end">${v}</text>`}`;
+  if (n > 1) g += `<polyline class="cl" style="stroke:${col}" points="${ps.map((p, i) => `${x(i).toFixed(1)},${y(p.p).toFixed(1)}`).join(' ')}"/>`;
+  ps.forEach((p, i) => {
+    const last = i === n - 1;
+    if (detail && p.a != null) g += `<line class="ca" x1="${x(i) - 13}" x2="${x(i) + 13}" y1="${y(p.a)}" y2="${y(p.a)}"/>`;
+    g += `<circle class="cd" style="fill:${col}" cx="${x(i).toFixed(1)}" cy="${y(p.p).toFixed(1)}" r="${detail || last ? 5.5 : 4}"/>`;
+    if (detail) {
+      // 数字は点の上。折れ線の谷や、全国平均の印が上にあるときは下に出す
+      const up = y(p.p) - 12, valley = i > 0 && i < n - 1 && ps[i - 1].p > p.p && ps[i + 1].p > p.p, hit = p.a != null && y(p.a) < y(p.p) - 3 && y(p.a) > y(p.p) - 32;
+      const down = (valley || hit) && y(p.p) + 26 < h - B && !(p.a != null && y(p.a) > y(p.p) + 3 && y(p.a) < y(p.p) + 32);
+      g += `<text class="cv${last ? ' last' : ''}" x="${x(i)}" y="${down ? y(p.p) + 24 : up}" text-anchor="middle">${p.p}%</text>
+        <text class="ct${last ? ' last' : ''}" x="${x(i)}" y="${h - 24}" text-anchor="middle">${i && chartDay(ps[i - 1].t) === chartDay(p.t) ? '〃' : chartDay(p.t)}</text><text class="ct${last ? ' last' : ''}" x="${x(i)}" y="${h - 8}" text-anchor="middle">${p.short}</text>`;
+    } else if (last) g += `<text class="cv last" x="${x(i) + 10}" y="${y(p.p) + 5}">${p.p}</text>`;
+  });
+  if (!detail) g += n === 1 ? `<text class="ct" x="${x(0)}" y="${h - 4}" text-anchor="middle">${chartDay(ps[0].t)}</text>` : `<text class="ct" x="${x(0)}" y="${h - 4}">${chartDay(ps[0].t)}</text><text class="ct" x="${x(n - 1)}" y="${h - 4}" text-anchor="end">${chartDay(ps[n - 1].t)}</text>`;
+  return { svg: `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${SUBJ[sub].name}の得点率の推移：${ps.map(p => `${chartDay(p.t)} ${p.p}%`).join('、')}">${g}</svg>`, x, y };
+}
+let recChartRO = null;
 function renderRecChart(all) {
   const box = $('#rec-chart'); const pct = r => Math.round(r.score / r.max * 100);
-  const subs = recFilter === 'all' ? SUBJECTS.filter(sb => all.some(h => subjOfId(h.id) === sb.key)) : [SUBJ[recFilter]];
-  const pts = all.filter(h => subs.some(sb => sb.key === subjOfId(h.id)))
-    .map(h => ({ sub: subjOfId(h.id), t: h.rec.date, p: pct(h.rec), title: examInfo(h.id).title, s: h.rec.score, m: h.rec.max }));
+  recChartRO?.disconnect(); recChartRO = null;
+  const pts = all.filter(h => recFilter === 'all' || subjOfId(h.id) === recFilter).map(h => {
+    const e = examInfo(h.id), a = examAvg(e);
+    return { sub: subjOfId(h.id), t: h.rec.date, p: pct(h.rec), title: e.title, short: `${String(e.year).slice(2)}${e.kind}`, s: h.rec.score, m: h.rec.max, a: a ? Math.round(a.v / a.full * 100) : null };
+  });
   if (!pts.length) { box.innerHTML = ''; return; }
-  // 折れ線：横＝解いた日、縦＝得点率
-  const W = 720, H = 250, L = 40, R = 16, T = 14, B = 30;
-  let t0 = Math.min(...pts.map(p => p.t)), t1 = Math.max(...pts.map(p => p.t));
-  const DAY = 864e5; if (t1 - t0 < DAY) { t0 -= DAY; t1 += DAY; } else { const pad = (t1 - t0) * .04; t0 -= pad; t1 += pad; }
-  const yLo = Math.max(0, Math.floor((Math.min(...pts.map(p => p.p)) - 10) / 20) * 20);
-  const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => T + (100 - v) / (100 - yLo) * (H - T - B);
-  let g = '';
-  for (let v = yLo; v <= 100; v += 20) g += `<line class="cg" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ct" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
-  const days = Math.max(1, Math.round((t1 - t0) / DAY)), step = Math.ceil(days / 6) * DAY;
-  const d0 = new Date(t0); d0.setHours(0, 0, 0, 0);
-  for (let t = d0.getTime() + DAY; t < t1; t += step) g += `<text class="ct" x="${x(t)}" y="${H - 8}" text-anchor="middle">${chartDay(t)}</text>`;
-  let lines = '', dots = '';
-  for (const sb of subs) {
-    const ps = pts.filter(p => p.sub === sb.key).sort((a, b) => a.t - b.t); if (!ps.length) continue;
-    if (ps.length > 1) lines += `<polyline class="cl" style="stroke:var(--s-${sb.key})" points="${ps.map(p => `${x(p.t).toFixed(1)},${y(p.p).toFixed(1)}`).join(' ')}"/>`;
-    dots += ps.map(p => `<circle class="cd" style="fill:var(--s-${sb.key})" cx="${x(p.t).toFixed(1)}" cy="${y(p.p).toFixed(1)}" r="5"/>`).join('');
-  }
-  const legend = subs.length > 1 ? `<div class="c-legend">${subs.map(sb => `<span><i style="background:var(--s-${sb.key})"></i>${sb.name}</span>`).join('')}</div>` : '';
+  const yLo = Math.min(80, Math.max(0, Math.floor((Math.min(...pts.map(p => p.p), ...(recFilter === 'all' ? [] : pts.filter(p => p.a != null).map(p => p.a))) - 5) / 20) * 20));
+  const bySub = SUBJECTS.map(sb => ({ sb, ps: pts.filter(p => p.sub === sb.key) })).filter(o => o.ps.length);
   // 大問（分野）別の平均得点率
   let bars = '';
   if (recFilter !== 'all') {
@@ -1101,23 +1112,41 @@ function renderRecChart(all) {
         <p class="muted c-note">${rows.length > 1 ? `いちばん低いのは「${rows.find(r => r.p === low).k}」です。` : ''}すべての回の合計点から計算しています。</p>`;
     }
   }
-  box.innerHTML = `<div class="c-card"><h3 class="c-h">得点率の推移</h3>${legend}
-    <div class="c-plot"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="得点率の推移">${g}${lines}${dots}</svg><div class="c-tip hidden"></div></div>${bars}</div>`;
-  // 点に触れる（ホバー／タップ）と、その回の点数を出す
-  const plot = $('.c-plot', box), tip = $('.c-tip', box), svg = $('svg', box);
-  const show = ev => {
-    const r = svg.getBoundingClientRect(), sx = r.width / W, sy = r.height / H;
-    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
-    let best = null, bd = 1e9;
-    for (const p of pts) { const d = Math.hypot(x(p.t) * sx - mx, y(p.p) * sy - my); if (d < bd) { bd = d; best = p; } }
-    if (!best || bd > 44) { tip.classList.add('hidden'); return; }
-    tip.innerHTML = `<b>${best.title}</b><br>${best.s}/${best.m}点（${best.p}%）・${chartDay(best.t)}`;
-    tip.classList.remove('hidden');
-    const px = x(best.t) * sx, py = y(best.p) * sy;
-    tip.style.left = Math.min(Math.max(px - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + 'px';
-    tip.style.top = (py > 60 ? py - tip.offsetHeight - 10 : py + 14) + 'px';
+  const head = ps => { const n = ps.length, last = ps[n - 1]; return `<b class="c-now">${last.p}<small>%</small></b>${n > 1 ? `<span class="c-prev">前回より ${diffTag(last.p - ps[n - 2].p)}</span>` : '<span class="c-prev">まだ1回</span>'}`; };
+  if (recFilter === 'all') { // 科目ごとに1枚ずつ。縦の目盛りは全科目でそろえる
+    box.innerHTML = `<div class="c-card"><h3 class="c-h">得点率の推移</h3><p class="muted c-lead">右端の点が直近の回です。タップすると科目ごとにくわしく見られます。</p>
+      <div class="c-multi">${bySub.map(({ sb, ps }) => `<button class="c-mini" data-sub="${sb.key}"><span class="c-mh"><i style="background:var(--s-${sb.key})"></i><b class="c-mn">${sb.name}</b>${head(ps)}</span><span class="c-ms"></span></button>`).join('')}</div></div>`;
+    $$('.c-mini', box).forEach(b => b.onclick = () => { recFilter = b.dataset.sub; renderRecords(); $('#rec-filter').scrollIntoView({ block: 'start' }); });
+    const draw = () => $$('.c-mini', box).forEach((b, i) => { const el = $('.c-ms', b), w = Math.floor(el.clientWidth); if (w > 0) el.innerHTML = trendSvg(bySub[i].ps, bySub[i].sb.key, w, 104, yLo, false).svg; });
+    draw(); let pw = box.clientWidth; recChartRO = new ResizeObserver(() => { if (box.clientWidth !== pw) { pw = box.clientWidth; draw(); } }); recChartRO.observe(box);
+    return;
+  }
+  const ps = pts, n = ps.length, H = 270, hasAvg = ps.some(p => p.a != null), best = Math.max(...ps.map(p => p.p));
+  const mean3 = a => Math.round(a.reduce((x, p) => x + p.p, 0) / a.length);
+  box.innerHTML = `<div class="c-card"><h3 class="c-h">得点率の推移</h3>
+    <div class="c-stats"><div><small>直近</small>${head(ps)}</div>${n >= 3 ? `<div><small>直近3回の平均</small><b class="c-now">${mean3(ps.slice(-3))}<small>%</small></b></div>` : ''}<div><small>最高</small><b class="c-now">${best}<small>%</small></b></div></div>
+    <div class="c-legend"><span><i class="c-lk" style="background:var(--s-${recFilter})"></i>得点率</span>${hasAvg ? '<span><i class="c-la"></i>その回の全国平均</span>' : ''}</div>
+    <div class="c-plot"><div class="c-axis"></div><div class="c-scroll" tabindex="0" aria-label="得点率のグラフ（横に動かせます）"><div class="c-in"></div></div></div>
+    <p class="muted c-note">左から解いた順です。「25本」は2025年度の本試験、「追」は追試験。点をタップすると点数が出ます。<b class="c-more hidden">横に動かすと前の回も見られます。</b></p>${bars}</div>`;
+  const sc = $('.c-scroll', box), inn = $('.c-in', box); let T = null;
+  const draw = () => {
+    const w0 = Math.floor(sc.clientWidth); if (w0 <= 0) return; const w = Math.max(w0, n * 40 + 12);
+    T = trendSvg(ps, recFilter, w, H, yLo, true); inn.style.width = w + 'px'; inn.innerHTML = T.svg + '<div class="c-tip hidden"></div>';
+    let ax = ''; for (let v = yLo; v <= 100; v += 20) ax += `<span style="top:${T.y(v)}px">${v}%</span>`; $('.c-axis', box).innerHTML = ax;
+    sc.scrollLeft = sc.scrollWidth; $('.c-more', box).classList.toggle('hidden', w <= w0); // 新しい回が見える位置から
   };
-  plot.onpointermove = show; plot.onpointerdown = show; plot.onpointerleave = e => { if (e.pointerType === 'mouse') tip.classList.add('hidden'); };
+  draw(); let pw = box.clientWidth; recChartRO = new ResizeObserver(() => { if (box.clientWidth !== pw) { pw = box.clientWidth; draw(); } }); recChartRO.observe(box);
+  // 点の列に触れる（ホバー／タップ）と、その回の点数を出す
+  const show = ev => {
+    if (!T) return; const tip = $('.c-tip', inn), r = inn.getBoundingClientRect(), mx = ev.clientX - r.left;
+    let b = 0; ps.forEach((p, i) => { if (Math.abs(T.x(i) - mx) < Math.abs(T.x(b) - mx)) b = i; }); const p = ps[b];
+    tip.innerHTML = `<b>${p.title}</b><br>${p.s}/${p.m}点（${p.p}%）・${chartDay(p.t)}${p.a != null ? `<br>全国平均 ${p.a}%（${p.p >= p.a ? '＋' : '−'}${Math.abs(p.p - p.a)}ポイント）` : ''}`;
+    tip.classList.remove('hidden');
+    const lo = sc.scrollLeft, hi = lo + sc.clientWidth - tip.offsetWidth, py = T.y(p.p);
+    tip.style.left = Math.min(Math.max(T.x(b) - tip.offsetWidth / 2, lo), hi) + 'px';
+    tip.style.top = (py > tip.offsetHeight + 30 ? py - tip.offsetHeight - 30 : py + 32) + 'px';
+  };
+  inn.onpointermove = e => { if (e.pointerType === 'mouse') show(e); }; inn.onclick = show; inn.onpointerleave = e => { if (e.pointerType === 'mouse') $('.c-tip', inn)?.classList.add('hidden'); };
 }
 
 async function renderRecords() {
