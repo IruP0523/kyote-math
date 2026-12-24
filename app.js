@@ -81,9 +81,11 @@ const SUBJECTS = [
   { key: 'bio', name: '生物基礎', short: '生物', type: 'mc', pdf: '生物基礎', re: /生物基礎/, time: 30 },
   // 情報Ⅰ：解答欄が「ア・イ・ウ…」。行の6番目が記号、7番目が組の先頭の番号（解説・間違えた問題は組ごと）
   { key: 'inf', name: '情報Ⅰ', short: '情報', type: 'mc', pdf: '情報I', re: /情報(I(?!I)|_|$)/, time: 60, dai: () => 4 },
+  // 情報関係基礎（情報Ⅰの前身・〜2025年度）：記号マーク＋選択問題なので数学と同じ方式で採点（id は "2024_JK_本"、キーは data/jk_keys.js）
+  { key: 'JK', name: '情報関係基礎', short: '情報基礎', type: 'math' },
 ];
 const SUBJ = Object.fromEntries(SUBJECTS.map(x => [x.key, x]));
-const subjOfId = id => { const p = id.split('_')[0]; return SUBJ[p] ? p : (id.split('_')[1] === 'IA' ? 'IA' : 'IIB'); };
+const subjOfId = id => { const p = id.split('_')[0]; return SUBJ[p] ? p : (['IA', 'JK'].includes(id.split('_')[1]) ? id.split('_')[1] : 'IIB'); };
 
 const MX_IDS = window.MX_IDS || []; // 数学の解説がある回（data/mx_ids.js）
 const loaded = {};
@@ -98,6 +100,10 @@ function parseFileName(name) {
   const m = n.match(/(\d{4}).*?数学(IIBC|IIB|IA|I・A|II・B)[_・-]?.*?(本試|追試|本|追).*?(問題|解答)/i)
     || n.match(/(\d{4})[_-](IIBC|IIB|IA)[_-](本|追)[_-](問題|解答)/i);
   if (m) return { id: `${m[1]}_${m[2].replace('・', '').toUpperCase()}_${m[3][0]}`, doc: m[4] };
+  if (/情報関係基礎/.test(n)) { // 例: 情報関係基礎2024本試験R問題.pdf / 〜正解.pdf / 〜正答.pdf / 1995試行問題.pdf
+    const jy = n.match(/(\d{4})/), jk = n.match(/(本試|追試|試行)/), jd = n.match(/(問題|解答|正解|正答)/);
+    return jy && jk && jd ? { id: `${jy[1]}_JK_${jk[1][0]}`, doc: jd[1] === '問題' ? '問題' : '解答' } : null;
+  }
   const y = n.match(/(\d{4})/), k = n.match(/(本試|追試)/);
   if (y && k && SUBJ.lis.re.test(n)) { // リスニングは 問題・解答・スクリプト・音声。大問ごとに分かれた解答・スクリプト（第1問〜第4問）にも対応
     const part = n.match(/第(\d)問/), ld = /\.(mp3|m4a|wav)$/i.test(n) || /音声/.test(n) ? '音声' : /スクリプト/.test(n) ? 'スクリプト' : (n.match(/(問題|解答)/) || [])[1];
@@ -123,11 +129,12 @@ function examInfo(id) {
     else if (year >= 2021) time = 70;
     else if (year <= 2014) { req = [1, 2, 3, 4]; opt = []; choose = 0; }
   } else if (subj === 'IIBC') { req = [1, 2, 3]; opt = [4, 5, 6, 7]; choose = 3; time = 70; }
-  const subjName = { IA: '数学Ⅰ・A', IIB: '数学Ⅱ・B', IIBC: '数学Ⅱ・B・C' }[subj] || subj;
-  const kn = kind === '予' ? '予想問題' : kind + '試験'; // 予＝オリジナル予想問題（pdf/ 同梱）
+  else if (subj === 'JK') { opt = [3, 4]; choose = 1; }
+  const subjName = { IA: '数学Ⅰ・A', IIB: '数学Ⅱ・B', IIBC: '数学Ⅱ・B・C', JK: year >= 2025 ? '旧情報関係基礎' : '情報関係基礎' }[subj] || subj;
+  const kn = kind === '予' ? '予想問題' : kind === '試' ? '試行問題' : kind + '試験'; // 予＝オリジナル予想問題（pdf/ 同梱）
   return { id, type: 'math', sub: sk, year, subj, kind, req, opt, choose, time,
     title: `${year} ${subjName} ${kn}`, short: `${year} ${kn}`,
-    fileName: doc => `${year}_数学${subj}_${kn}_${doc}.pdf` };
+    fileName: doc => subj === 'JK' ? `情報関係基礎${year}${kind === '試' ? '試行' : kn}${doc === '解答' ? '正解' : doc}.pdf` : `${year}_数学${subj}_${kn}_${doc}.pdf` };
 }
 function mcRows(info) { return (mcData(info.sub).ans || {})[info.akey]?.q || null; }
 /* 情報Ⅰのように記号（ア・イ…）で答える科目。組＝まとめて採点する欄 */
@@ -181,6 +188,7 @@ function openAvgTable(name) {
  * 書式（1行1項目）:  記号 正解 配点 [u] [e] [if=記号...]
  *   [1]        → 第1問の開始
  *   ウエ 32 2  → ウ=3, エ=2 で2点（全部合って得点）
+ *   p=1 → 一部だけ合っているときの点（例: 両方で3点・片方だけ1点）
  *   正解の "-" はマイナス、"|" で別解、u=順不同、e=各記号ごとに部分点、if=…の記号が全部正解のときのみ得点 */
 function parseKey(text) {
   const problems = []; let cur = null, meta = null;
@@ -194,8 +202,8 @@ function parseKey(text) {
     if (h) { cur = { n: +h[1], items: [] }; problems.push(cur); continue; }
     if (!cur) continue;
     const [s, a, p, ...flags] = line.split(/\s+/);
-    const item = { s: [...s], a: a.split('|').map(x => [...x]), p: +p || 0, u: null, e: false, cond: null };
-    for (const f of flags) { if (f === 'u') item.u = item.s.slice(); else if (f.startsWith('u=')) item.u = [...f.slice(2)]; else if (f === 'e') item.e = true; else if (f.startsWith('if=')) item.cond = [...f.slice(3)]; }
+    const item = { s: [...s], a: a.split('|').map(x => [...x]), p: +p || 0, u: null, e: false, cond: null, part: 0 };
+    for (const f of flags) { if (f === 'u') item.u = item.s.slice(); else if (f.startsWith('u=')) item.u = [...f.slice(2)]; else if (f === 'e') item.e = true; else if (f.startsWith('p=')) item.part = +f.slice(2); else if (f.startsWith('if=')) item.cond = [...f.slice(3)]; }
     cur.items.push(item);
   }
   return problems.length ? { problems, meta } : null;
@@ -251,13 +259,13 @@ async function renderHome() {
   const el = $('#exam-list'); el.innerHTML = '';
   let lastYear = null;
   for (const e of list) {
-    if (e.year !== lastYear) { lastYear = e.year; el.insertAdjacentHTML('beforeend', `<div class="year-head">${e.kind === '予' ? `${e.year}年度（オリジナル予想問題）` : `${e.year}年度${e.year >= 2021 ? '（共通テスト）' : '（センター）'}`}</div>`); }
+    if (e.year !== lastYear) { lastYear = e.year; el.insertAdjacentHTML('beforeend', `<div class="year-head">${e.kind === '予' ? `${e.year}年度（オリジナル予想問題）` : `${e.year}年度${e.kind === '試' ? '（試験問題例）' : e.year >= 2021 ? '（共通テスト）' : '（センター）'}`}</div>`); }
     const h = have[e.id] || {}; const hist = KV.get('hist:' + e.id, []);
     const best = hist.length ? Math.max(...hist.map(r => r.score)) : null;
     const last = hist[hist.length - 1];
     const card = document.createElement('button'); card.className = 'card' + (last ? ' done' : '');
-    const label = e.type === 'math' && e.subj !== 'IA' ? (e.subj === 'IIBC' ? 'ⅡBC ' : 'ⅡB ') : '';
-    card.innerHTML = `<div class="t">${label}${e.kind === '予' ? '予想問題' : e.kind + '試験'}</div>
+    const label = e.type === 'math' && e.sub === 'IIB' ? (e.subj === 'IIBC' ? 'ⅡBC ' : 'ⅡB ') : '';
+    card.innerHTML = `<div class="t">${label}${e.kind === '予' ? '予想問題' : e.kind === '試' ? '試行問題' : e.kind + '試験'}</div>
       <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
       ${(e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e) && (!mcData(e.sub).xkeys || mcData(e.sub).xkeys.includes(e.akey))) || (e.type === 'math' && MX_IDS.includes(e.id)) ? '<span class="tag x">解説</span>' : ''}
       ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}${h['音声'] ? '<span class="tag">音声</span>' : ''}</div>
@@ -940,7 +948,7 @@ function gradeExam() {
     const items = prob.items.map((it, i) => {
       const b = base[i]; let ok = b.full;
       if (it.cond && !it.cond.every(k => symOk[k])) ok = false;
-      let got = ok ? it.p : (it.e && !it.cond ? Math.round(it.p * b.matched / b.len * 10) / 10 : 0);
+      let got = ok ? it.p : (it.e && !it.cond ? Math.round(it.p * b.matched / b.len * 10) / 10 : it.part && b.matched ? it.part : 0);
       return { ok, got };
     });
     const got = items.reduce((a, b) => a + b.got, 0);
@@ -1020,7 +1028,7 @@ function closeModal() { window.Lis?.modalClosed(); $('#modal').classList.add('hi
 function openKeyEditor() {
   const src = keySource(S.examId) || `# 例\n[1]\nア 3 2\nイウ -2 3\nエ 5 2 if=アイウ\n[2]\nアイ 13 4 u e\n`;
   openModal('解答キー編集', `
-    <p class="muted">1行に「記号 正解 配点」。<code>[1]</code>で第1問。マイナスは <code>-</code>、別解は <code>|</code>、順不同は末尾に <code>u</code>、記号ごとの部分点は <code>e</code>、条件付き正解は <code>if=記号</code>。</p>
+    <p class="muted">1行に「記号 正解 配点」。<code>[1]</code>で第1問。マイナスは <code>-</code>、別解は <code>|</code>、順不同は末尾に <code>u</code>、記号ごとの部分点は <code>e</code>、一部だけ正解のときの点は <code>p=1</code>、条件付き正解は <code>if=記号</code>。</p>
     <textarea class="keyedit" id="key-text" spellcheck="false">${src.replace(/</g, '&lt;')}</textarea>
     <div class="row"><button class="btn primary" id="key-save">保存</button>
     ${(window.KEY_SRC || {})[S.examId] ? '<button class="btn" id="key-reset">標準に戻す</button>' : ''}</div>`);
