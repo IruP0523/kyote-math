@@ -25,6 +25,7 @@
   --s-chi: light-dark(#f2a600, #d28e05);
   --s-bio: light-dark(#ee7fac, #e24d8b);
   --s-inf: light-dark(#7a5c45, #b08d72);
+  --s-JK: light-dark(#6b7280, #9aa3b5);
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
