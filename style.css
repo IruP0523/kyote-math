@@ -19,6 +19,7 @@
   --s-IA: light-dark(#257de0, #338ced);
   --s-IIB: light-dark(#6a4ce2, #9887ef);
   --s-koku: light-dark(#f47230, #e76624);
+  --s-eng: light-dark(#b0368c, #d163b0);
   --s-lis: light-dark(#0e9bb5, #22b3cf);
   --s-seikei: light-dark(#00b894, #00a888);
   --s-geo: light-dark(#008a17, #0aac23);
@@ -261,12 +262,36 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 .c-h { font-size: 15px; font-weight: 900; margin: 2px 0 8px; }
 .c-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .c-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
-.c-plot { position: relative; touch-action: pan-y; }
-.c-plot svg { width: 100%; height: auto; display: block; overflow: visible; }
-.c-plot .cg { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.c-plot .ct { fill: var(--muted); font-size: 12px; }
-.c-plot .cl { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.c-plot .cd { stroke: var(--card); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.c-lead { margin: -4px 0 8px; }
+.c-multi { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 28px; }
+.c-mini { display: block; text-align: left; border: 0; border-top: 1px solid var(--line); background: none; padding: 10px 0 12px; }
+.c-mini svg, .c-in svg { display: block; }
+.c-ms { display: block; margin-top: 4px; min-height: 104px; }
+.c-mh { display: flex; align-items: baseline; gap: 8px; }
+.c-mh i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.c-mn { font-size: 15px; font-weight: 900; margin-right: auto; }
+.c-now { font-size: 22px; font-weight: 900; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.c-now small { font-size: 13px; }
+.c-prev { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.c-diff { font-weight: 700; color: var(--text); font-size: 13px; }
+.c-diff.up { color: var(--ok); } .c-diff.down { color: var(--ng); }
+.c-stats { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 10px; }
+.c-stats > div { display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: baseline; justify-content: start; }
+.c-stats > div > small { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+.c-legend i.c-lk { border-radius: 50%; } .c-legend i.c-la { height: 0; width: 18px; border-radius: 0; border-top: 3px solid var(--muted); vertical-align: 4px; }
+.c-plot { display: grid; grid-template-columns: 40px minmax(0, 1fr); }
+.c-axis { position: relative; font-size: 12px; color: var(--muted); }
+.c-axis span { position: absolute; right: 6px; transform: translateY(-50%); }
+.c-scroll { overflow-x: auto; overflow-y: hidden; }
+.c-in { position: relative; }
+.c-card .cg { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.c-card .ct { fill: var(--muted); font-size: 12px; }
+.c-card .cl { fill: none; stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.c-card .cd { stroke: var(--card); stroke-width: 2; }
+.c-card .ca { stroke: var(--muted); stroke-width: 3; }
+.c-card .cv { fill: var(--text); font-size: 14px; font-weight: 700; paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+.c-card .cv.last { font-size: 16px; font-weight: 900; }
+.c-card .ct.last { fill: var(--text); font-weight: 700; }
 .c-tip { position: absolute; background: var(--text); color: var(--card); font-size: 12px; line-height: 1.5; padding: 6px 9px; border-radius: 8px; pointer-events: none; white-space: nowrap; z-index: 2; }
 .c-tip.hidden { display: none; }
 .c-bars { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
@@ -278,6 +303,7 @@ h4 { margin: 18px 0 6px; font-size: 15px; }
 .c-v { text-align: right; }
 .c-v small { color: var(--muted); }
 .c-note { font-size: 12px; margin: 8px 0 0; }
+.c-note + .c-h { margin-top: 20px; }
 
 /* 同期 */
 .sync-box { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-top: 18px; }
