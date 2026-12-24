@@ -120,9 +120,10 @@ function examInfo(id) {
     else if (year <= 2014) { req = [1, 2, 3, 4]; opt = []; choose = 0; }
   } else if (subj === 'IIBC') { req = [1, 2, 3]; opt = [4, 5, 6, 7]; choose = 3; time = 70; }
   const subjName = { IA: '数学Ⅰ・A', IIB: '数学Ⅱ・B', IIBC: '数学Ⅱ・B・C' }[subj] || subj;
+  const kn = kind === '予' ? '予想問題' : kind + '試験'; // 予＝オリジナル予想問題（pdf/ 同梱）
   return { id, type: 'math', sub: sk, year, subj, kind, req, opt, choose, time,
-    title: `${year} ${subjName} ${kind}試験`, short: `${year} ${kind}試験`,
-    fileName: doc => `${year}_数学${subj}_${kind}試験_${doc}.pdf` };
+    title: `${year} ${subjName} ${kn}`, short: `${year} ${kn}`,
+    fileName: doc => `${year}_数学${subj}_${kn}_${doc}.pdf` };
 }
 function mcRows(info) { return (mcData(info.sub).ans || {})[info.akey]?.q || null; }
 function hasAutoKey(info) { return info.type === 'mc' ? !!mcRows(info) : !!keySource(info.id); }
@@ -224,7 +225,7 @@ async function renderHome() {
   }
   const onlyKey = $('#only-key').checked;
   const list = [...ids].map(examInfo).filter(e => !onlyKey || hasAutoKey(e))
-    .sort((a, b) => b.year - a.year || (a.kind === '本' ? -1 : 1) || (a.id < b.id ? -1 : 1));
+    .sort((a, b) => b.year - a.year || ((a.kind === '本' ? 0 : a.kind === '予' ? 2 : 1) - (b.kind === '本' ? 0 : b.kind === '予' ? 2 : 1)) || (a.id < b.id ? -1 : 1));
   // 科目のまとめ
   const hs = allHist().filter(h => subjOfId(h.id) === curSubj);
   const pct = r => Math.round(r.score / r.max * 100);
@@ -234,13 +235,13 @@ async function renderHome() {
   const el = $('#exam-list'); el.innerHTML = '';
   let lastYear = null;
   for (const e of list) {
-    if (e.year !== lastYear) { lastYear = e.year; el.insertAdjacentHTML('beforeend', `<div class="year-head">${e.year}年度${e.year >= 2021 ? '（共通テスト）' : '（センター）'}</div>`); }
+    if (e.year !== lastYear) { lastYear = e.year; el.insertAdjacentHTML('beforeend', `<div class="year-head">${e.kind === '予' ? `${e.year}年度（オリジナル予想問題）` : `${e.year}年度${e.year >= 2021 ? '（共通テスト）' : '（センター）'}`}</div>`); }
     const h = have[e.id] || {}; const hist = KV.get('hist:' + e.id, []);
     const best = hist.length ? Math.max(...hist.map(r => r.score)) : null;
     const last = hist[hist.length - 1];
     const card = document.createElement('button'); card.className = 'card' + (last ? ' done' : '');
     const label = e.type === 'math' && e.subj !== 'IA' ? (e.subj === 'IIBC' ? 'ⅡBC ' : 'ⅡB ') : '';
-    card.innerHTML = `<div class="t">${label}${e.kind}試験</div>
+    card.innerHTML = `<div class="t">${label}${e.kind === '予' ? '予想問題' : e.kind + '試験'}</div>
       <div class="tags">${hasAutoKey(e) ? '<span class="tag key">自動採点</span>' : '<span class="tag">自己採点</span>'}
       ${(e.type === 'mc' && SUBJ[e.sub].x !== false && hasAutoKey(e) && (!mcData(e.sub).xkeys || mcData(e.sub).xkeys.includes(e.akey))) || (e.type === 'math' && MX_IDS.includes(e.id)) ? '<span class="tag x">解説</span>' : ''}
       ${h['問題'] ? '<span class="tag">問題PDF</span>' : ''}${h['音声'] ? '<span class="tag">音声</span>' : ''}</div>
