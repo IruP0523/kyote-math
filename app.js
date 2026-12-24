@@ -504,7 +504,7 @@ function saveAllInk() {
 
 let active = null;   // 描画中のストローク
 let lastPenT = 0;    // 最後にペンが触れた時刻（手のひら誤反応の防止用）
-const penBusy = () => !!active || Date.now() - lastPenT < 700;
+const penBusy = () => !!active || Date.now() - lastPenT < 400;
 function inking(on) { viewerEl.classList.toggle('inking', on); } // 書いている間は手のひらでスクロールしない
 let gesture = null;  // 2本指ジェスチャー
 function canDraw(e) {
