@@ -79,6 +79,8 @@ const SUBJECTS = [
   { key: 'geo', name: '地理', short: '地理', type: 'mc', pdf: '地理', re: /地理/, time: 60 },
   { key: 'chi', name: '地学基礎', short: '地学', type: 'mc', pdf: '地学基礎', re: /地学基礎/, time: 30 },
   { key: 'bio', name: '生物基礎', short: '生物', type: 'mc', pdf: '生物基礎', re: /生物基礎/, time: 30 },
+  // 情報Ⅰ：解答欄が「ア・イ・ウ…」。行の6番目が記号、7番目が組の先頭の番号（解説・間違えた問題は組ごと）
+  { key: 'inf', name: '情報Ⅰ', short: '情報', type: 'mc', pdf: '情報I', re: /情報(I(?!I)|_|$)/, time: 60, dai: () => 4 },
 ];
 const SUBJ = Object.fromEntries(SUBJECTS.map(x => [x.key, x]));
 const subjOfId = id => { const p = id.split('_')[0]; return SUBJ[p] ? p : (id.split('_')[1] === 'IA' ? 'IA' : 'IIB'); };
@@ -128,11 +130,23 @@ function examInfo(id) {
     fileName: doc => `${year}_数学${subj}_${kn}_${doc}.pdf` };
 }
 function mcRows(info) { return (mcData(info.sub).ans || {})[info.akey]?.q || null; }
+/* 情報Ⅰのように記号（ア・イ…）で答える科目。組＝まとめて採点する欄 */
+const mcGroup = (rows, n) => { const r = rows.find(x => x[0] === +n); return !r ? [] : r[5] ? rows.filter(x => x[6] === r[6]) : [r]; };
+const mcSym = g => g[0]?.[5] ? g.map(r => r[5]).join('・') : String(g[0]?.[0] ?? '');
+const mcFree = g => /順不同/.test(g[0][3]);
+const mcAnsText = g => !g[0][5] ? g[0][3] : mcFree(g) ? g[0][3] : g.map(r => r[3]).join(' ');
+const mcPtsText = g => !g[0][5] ? g[0][4] : g.length > 1 && /^\d+$/.test(g[0][4]) ? `${g[0][4] * g.length}（各${g[0][4]}）` : g[0][4];
+const mcChip = (info, n) => { const g = mcGroup(mcRows(info) || [], n); return g[0]?.[5] ? `第${g[0][1]}問 ${mcSym(g)}` : n; }; // 間違えた問題の表示名
+function mcYours(g, get) { // 組の自分の答え {text, ok}（全部空欄なら null）
+  const v = g.map(r => String(get(r[0]) ?? '')); if (v.every(x => x === '')) return null;
+  const free = mcFree(g), want = free ? g[0][3].match(/\d/g) : g.map(r => r[3]);
+  return { text: v.map(x => x || '—').join(free ? '・' : ' '), ok: (free ? [...v].sort().join() === [...want].sort().join() : v.join() === want.join()) };
+}
 function hasAutoKey(info) { return info.type === 'mc' ? !!mcRows(info) : !!keySource(info.id); }
 
 /* ================= 全国平均点（本試験のみ・data/avg.js） ================= */
 const AVG = window.AVG || { data: {}, names: {}, full: {}, groups: [] };
-const AVG_OF = { IA: '数学ⅠA', IIB: '数学ⅡB・C', koku: '国語', eng: '英語リーディング', lis: '英語リスニング', seikei: '政治・経済', geo: '地理', chi: '地学基礎', bio: '生物基礎' };
+const AVG_OF = { IA: '数学ⅠA', IIB: '数学ⅡB・C', koku: '国語', eng: '英語リーディング', lis: '英語リスニング', seikei: '政治・経済', geo: '地理', chi: '地学基礎', bio: '生物基礎', inf: '情報Ⅰ' };
 const avgFull = n => AVG.full[n] || 100;
 const avgName = (n, y) => (AVG.names[n] || []).find(([u]) => y <= u)?.[1] || n;
 function examAvg(info) { // 追試験の平均点は公表されていない
@@ -696,7 +710,7 @@ function setAns(a) { KV.set(ansKey(), a); }
 
 function renderSheet() {
   $('#btn-last')?.classList.toggle('hidden', !KV.get('hist:' + S.examId, []).length);
-  $('#sheet').classList.toggle('mc', S.info.type === 'mc');
+  $('#sheet').classList.toggle('mc', S.info.type === 'mc'); $('#sheet').classList.toggle('sym', S.info.sub === 'inf'); // 情報Ⅰは a〜f もマークできる
   $('#btn-keyedit').classList.toggle('hidden', S.info.type === 'mc');
   if (S.info.type === 'mc' && mcRows(S.info)) return renderSheetMC();
   const body = $('#sheet-body'); body.innerHTML = '';
@@ -779,16 +793,16 @@ async function openExplainBook(id, d, n) {
   try { await loadSubject(info.sub); await loadSubject(info.sub, 'x'); } catch { toast('解説を読み込めませんでした'); return; }
   const rows = mcRows(info) || []; const xs = (mcData(info.sub).x || {})[info.akey] || {};
   const dais = [...new Set(rows.map(r => r[1]))]; d = dais.includes(+d) ? +d : dais[0];
-  const its = rows.filter(r => r[1] === d);
+  const its = rows.filter(r => r[1] === d && (!r[5] || r[6] === r[0])); if (n != null) n = mcGroup(rows, n)[0]?.[6] ?? n;
   const hist = KV.get('hist:' + id, []); const last = [...hist].reverse().find(r => r.ans);
   const yours = no => S.examId === id ? (getAns()[`${d}:${no}`] ?? last?.ans?.[no]) : last?.ans?.[no];
   const lis = info.sub === 'lis' && await window.Lis?.prepare(info); // 音声があれば、解説からも聞ける
   const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   openModal(`第${d}問の解説`, `<div class="ex-meta">${esc(info.title)}</div>
     <div class="ex-dai">${dais.map(x => `<button data-d="${x}" class="${x === d ? 'on' : ''}">第${x}問</button>`).join('')}</div>
-    <div class="ex-nav">${its.map(([no]) => `<button data-n="${no}" class="${+no === +n ? 'on' : ''}">${no}</button>`).join('')}</div>
-    ${its.map(([no, , , a, p]) => { const x = xs[no]; const y = yours(no); return `<section class="ex-sec${+no === +n ? ' on' : ''}" id="exn-${no}">
-      <div class="ex-ans"><div><small>解答番号</small><b>${no}</b></div><div><small>正解</small><b>${esc(a)}</b></div>${y != null && y !== '' ? `<div><small>あなた</small><b class="${String(y) === String(a) ? 'okc' : 'ngc'}">${esc(y)}</b></div>` : ''}<div><small>配点</small><b>${esc(/^\d+（/.test(p) && info.sub === 'lis' ? p.replace(/（.*/, '') + '※' : p)}</b></div></div>${info.sub === 'lis' && /（/.test(p) ? `<p class="muted">※${esc(p.replace(/^\d+（|）$/g, ''))}で${esc(p.match(/^\d+/)[0])}点</p>` : ''}${lis ? `<button class="btn small lis-x" data-n="${no}">♪ この問題の音声</button>` : ''}
+    <div class="ex-nav">${its.map(([no]) => `<button data-n="${no}" class="${+no === +n ? 'on' : ''}">${mcSym(mcGroup(rows, no))}</button>`).join('')}</div>
+    ${its.map(([no, , , a, p, sym]) => { const x = xs[no]; let y = yours(no), ok = String(y) === String(a); if (sym) { const g = mcGroup(rows, no), m = mcYours(g, yours); a = mcFree(g) ? g[0][3].replace(/（.*/, '') : mcAnsText(g); p = mcPtsText(g); y = m?.text; ok = m?.ok; } return `<section class="ex-sec${+no === +n ? ' on' : ''}" id="exn-${no}">
+      <div class="ex-ans${sym ? ' sym' : ''}"><div><small>${sym ? '解答記号' : '解答番号'}</small><b>${sym ? mcSym(mcGroup(rows, no)).replace(/^(.)・.*・(.)$/, '$1〜$2') : no}</b></div><div><small>正解</small><b>${esc(a)}</b></div>${y != null && y !== '' ? `<div><small>あなた</small><b class="${ok ? 'okc' : 'ngc'}">${esc(y)}</b></div>` : ''}<div><small>配点</small><b>${esc(/^\d+（/.test(p) && (info.sub === 'lis' || sym) ? p.replace(/（.*/, '') + '※' : p)}</b></div></div>${sym && /（/.test(p) ? `<p class="muted">※${esc((mcFree(mcGroup(rows, no)) ? '順不同・' : '') + p.replace(/^\d+（|）$/g, '').replace(/^各(\d)$/, '1つ正解ごとに$1点'))}</p>` : ''}${info.sub === 'lis' && /（/.test(p) ? `<p class="muted">※${esc(p.replace(/^\d+（|）$/g, ''))}で${esc(p.match(/^\d+/)[0])}点</p>` : ''}${lis ? `<button class="btn small lis-x" data-n="${no}">♪ この問題の音声</button>` : ''}
       ${x ? `<h3 class="ex-t">${esc(x.t)}</h3><div class="ex-q">${esc(x.q)}</div><div class="ex-b">${String(x.b).split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>${x.k ? `<div class="ex-k"><b>ポイント</b>　${esc(x.k)}</div>` : ''}` : '<p class="muted">この問題の詳しい解説はまだありません。</p>'}</section>`; }).join('')}`);
   const go = no => { $$('.ex-nav button').forEach(b => b.classList.toggle('on', b.dataset.n == no)); $$('.ex-sec').forEach(e => e.classList.toggle('on', e.id === 'exn-' + no)); $('#exn-' + no)?.scrollIntoView({ block: 'start' }); };
   $$('.ex-nav button').forEach(b => b.onclick = () => go(b.dataset.n));
@@ -804,7 +818,9 @@ function renderSheetMC() {
   const rows = mcRows(S.info); const ans = getAns(); const xs = (mcData(S.info.sub).x || {})[S.info.akey] || {};
   $('#btn-grade').textContent = '採点する';
   let filled = 0, lastD = 0, wrap = null;
-  for (const [n, d, st, a, p] of rows) {
+  const val = n => ans[`${rows.find(r => r[0] === n)[1]}:${n}`] ?? '';
+  for (const [n, d, st, a, p, sym, head] of rows) {
+    if (sym && head !== n) { if (val(n) !== '') filled++; continue; } // 組の2つ目以降は先頭の欄でまとめて描く
     if (d !== lastD) {
       lastD = d; const g = graded?.perQ.find(q => q.n === d);
       const maxQ = graded ? g?.max : null;
@@ -814,6 +830,17 @@ function renderSheetMC() {
     }
     const v = ans[`${d}:${n}`] ?? ''; if (v !== '') filled++;
     const item = document.createElement('div'); item.className = 'item';
+    if (sym) {
+      const g = mcGroup(rows, n), blank = g.every(r => val(r[0]) === ''), ok = graded && g.every(r => graded.okByNo[r[0]]);
+      if (graded) item.classList.add(ok ? 'ok' : blank ? 'na' : 'ng');
+      item.innerHTML = g.map(r => `<button class="cell${cur && cur.k === String(r[0]) ? ' cur' : ''}" data-q="${d}" data-k="${r[0]}"><span class="k">${r[5]}</span><span class="v">${val(r[0])}</span></button>`).join('')
+        + (graded && !ok ? `<span class="ans">${mcFree(g) ? shortAns(a) + '<br>順不同' : g.map(r => r[3]).join('')}</span>` : '')
+        + (graded && xs[n] ? '<button class="xbtn">解説</button>' : '')
+        + `<span class="pts">${mcPtsText(g).replace(/（.*/, '')}点</span>`;
+      $$('.cell', item).forEach(c => c.onclick = () => selectCell(d, c.dataset.k));
+      const xb = $('.xbtn', item); if (xb) xb.onclick = () => openExplainBook(S.examId, d, n);
+      wrap.appendChild(item); continue;
+    }
     if (graded) item.classList.add(graded.okByNo[n] ? 'ok' : v === '' ? 'na' : 'ng');
     item.innerHTML = `<button class="cell${cur && cur.k === String(n) ? ' cur' : ''}" data-q="${d}" data-k="${n}"><span class="k">${n}</span><span class="v">${v}</span></button>`
       + (graded && !graded.okByNo[n] ? `<span class="ans">${shortAns(a)}</span>` : '')
@@ -824,7 +851,7 @@ function renderSheetMC() {
     wrap.appendChild(item);
   }
   $('#mark-count').textContent = `${filled}/${rows.length}`;
-  if (graded) body.insertAdjacentHTML('beforeend', `<p class="muted" style="margin-top:14px">${SUBJ[S.info.sub].x === false ? '赤い欄の右に正解を表示しています。「解答」タブで問題を見直せます。' : '「解説」で問題ごとの詳しい解説が読めます。'}※は条件つきの採点（正解表のとおりに採点しています）。</p>`);
+  if (graded) body.insertAdjacentHTML('beforeend', `<p class="muted" style="margin-top:14px">${SUBJ[S.info.sub].x === false ? '赤い欄の右に正解を表示しています。「解答」タブで問題を見直せます。' : '「解説」で問題ごとの詳しい解説が読めます。'}${rows[0][5] ? 'つながっている欄は、まとめて1組で採点します。' : '※は条件つきの採点（正解表のとおりに採点しています）。'}</p>`);
 }
 function gradeMC() {
   const rows = mcRows(S.info); const ans = getAns(); const byNo = {};
@@ -833,7 +860,7 @@ function gradeMC() {
   const dai = Object.fromEntries(rows.map(q => [q[0], q[1]]));
   const perQ = [];
   groups.forEach((g, i) => { const d = dai[g.nums[0]]; let q = perQ.find(x => x.n === d); if (!q) perQ.push(q = { n: d, got: 0, max: 0, chosen: true }); q.got += r.per[i].got; q.max += g.pts; });
-  const wrong = rows.filter(q => !r.okByNo[q[0]] && !(q[3].includes('又は'))).map(q => q[0]);
+  const wrong = rows.filter(q => !r.okByNo[q[0]] && !(q[3].includes('又は'))).map(q => q[6] ?? q[0]).filter((n, i, a) => a.indexOf(n) === i);
   return { perQ, score: r.score, max: r.max, okByNo: r.okByNo, wrong, ans: byNo, note: '' };
 }
 async function showExplain(info, n, yours) {
@@ -868,7 +895,7 @@ function selectCell(q, k) {
   cur = { q, k }; if (S.info.sub === 'lis') window.Lis?.focus(+k);
   $$('.cell').forEach(c => c.classList.toggle('cur', +c.dataset.q === q && c.dataset.k === k));
   $('#keypad').classList.remove('hidden'); $('#sheet').classList.add('kp');
-  $('#kp-label').textContent = S.info.type === 'mc' ? `第${q}問　解答番号 ${k}` : `第${q}問　${k} に入る数`;
+  $('#kp-label').textContent = S.info.type === 'mc' ? (mcRows(S.info)?.find(r => r[0] === +k)?.[5] ? `第${q}問　${mcRows(S.info).find(r => r[0] === +k)[5]}` : `第${q}問　解答番号 ${k}`) : `第${q}問　${k} に入る数`;
   const cell = $(`.cell[data-q="${q}"][data-k="${k}"]`);
   if (cell) requestAnimationFrame(() => cell.scrollIntoView({ block: 'nearest' }));
 }
@@ -976,7 +1003,7 @@ function showResult(rec, note, idx) {
     ${!rec.ans && !rec.self ? '<p class="muted">この記録は大問ごとの点数だけで、どの問題を間違えたかは残っていません。下のボタンで正解と解説をまとめて見直せます。</p>' : ''}
     ${hasExplain(S.examId) ? '<div class="row"><button class="btn" id="res-x">解説を見る</button></div>' : ''}
     ${S.info.type === 'math' && mxOf(S.examId) && rec.wrong?.length ? `<h4>間違えた問題（タップで解説）</h4><div class="chips">${rec.wrong.map(w => `<button class="chip" data-w="${w}">第${w.replace(':', '問 ')}</button>`).join('')}</div>` : ''}
-    ${S.info.type === 'mc' && rec.wrong?.length ? `<h4>間違えた問題（タップで${SUBJ[S.info.sub].x === false ? '正解' : '解説'}）</h4><div class="chips">${rec.wrong.map(n => `<button class="chip" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
+    ${S.info.type === 'mc' && rec.wrong?.length ? `<h4>間違えた問題（タップで${SUBJ[S.info.sub].x === false ? '正解' : '解説'}）</h4><div class="chips">${rec.wrong.map(n => `<button class="chip" data-n="${n}">${mcChip(S.info, n)}</button>`).join('')}</div>` : ''}
     <h4>ふりかえりメモ</h4><textarea id="rec-memo" class="memo" placeholder="時間配分、ケアレスミス、次にやること など">${(rec.memo || '').replace(/</g, '&lt;')}</textarea>
     <h4>これまでの記録</h4><table class="score-table">${past}</table>`);
   const id = S.examId, info = S.info;
@@ -1111,7 +1138,7 @@ async function renderRecords() {
       <div class="rc-mid"><div class="rc-score"><b>${rec.score}</b>/${rec.max}点 <span class="rc-pct">${p}%</span></div>
         <div class="rc-bar"><i style="width:${p}%"></i></div>
         <div class="muted rc-sub">${rec.sec ? `${Math.floor(rec.sec / 60)}分${rec.sec % 60}秒` : ''}${rec.self ? '・自己採点' : ''}${examAvg(info) ? `・全国平均 ${fmtAvg(examAvg(info).v)}点` : ''}${rec.perQ?.length ? '　' + rec.perQ.filter(q => q.chosen !== false).map(q => `第${q.n}問 ${q.got}${q.max ? '/' + q.max : ''}`).join('・') : ''}</div></div>
-      ${wrong.length ? `<div class="rc-wrong"><small>間違えた問題</small><div class="chips">${wrong.map(w => info.type === 'mc' ? `<button class="chip" data-n="${w}">${w}</button>` : (MX_IDS.includes(id) ? `<button class="chip" data-w="${w}">第${w.replace(':', '問 ')}</button>` : `<span class="chip plain">第${w.replace(':', '問 ')}</span>`)).join('')}</div></div>` : ''}
+      ${wrong.length ? `<div class="rc-wrong"><small>間違えた問題</small><div class="chips">${wrong.map(w => info.type === 'mc' ? `<button class="chip" data-n="${w}">${mcChip(info, w)}</button>` : (MX_IDS.includes(id) ? `<button class="chip" data-w="${w}">第${w.replace(':', '問 ')}</button>` : `<span class="chip plain">第${w.replace(':', '問 ')}</span>`)).join('')}</div></div>` : ''}
       ${rec.memo ? `<div class="rc-memo">${rec.memo.replace(/</g, '&lt;')}</div>` : ''}
       <div class="rc-actions"><button class="btn small rc-open">この回を開く</button>${hasExplain(id) ? '<button class="btn small rc-x">解説</button>' : ''}<button class="btn small rc-memo-btn">メモ</button><button class="btn small danger rc-del">削除</button></div>
     </div>`;
