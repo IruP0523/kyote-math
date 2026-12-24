@@ -71,6 +71,8 @@ const SUBJECTS = [
   { key: 'IIB', name: '数学ⅡB・C', short: 'ⅡB', type: 'math' },
   // 国語：2025年度から第3問（実用文）が加わり5題・90分。解説は年度ごとに追加中（data/koku_ans.js の xkeys が解説のある回）
   { key: 'koku', name: '国語', short: '国語', type: 'mc', pdf: '国語', re: /国語/, time: y => y >= 2025 ? 90 : 80, dai: y => y >= 2025 ? 5 : 4, full: 200 },
+  // 英語リーディング：2020年度までは筆記（200点満点）、2021年度から100点満点、2025年度から8題。正解・配点のみ（解説なし）
+  { key: 'eng', name: '英語リーディング', short: '英語R', type: 'mc', pdf: '英語R', re: /英語(R(?![a-z])|\(?(リーディング|筆記))/i, time: 80, full: y => y >= 2021 ? 100 : 200, dai: y => y >= 2025 ? 8 : 6, x: false },
   // 英語リスニング：音声(mp3)とスクリプトPDFも端末で読み込む（lis.js）。2020年度まで50点満点、2021年度から100点満点
   { key: 'lis', name: '英語リスニング', short: 'リスニング', type: 'mc', pdf: '英語リスニング', re: /リスニング/, time: 30, full: y => y >= 2021 ? 100 : 50, dai: y => y >= 2021 ? 6 : 4 },
   { key: 'seikei', name: '政治・経済', short: '政経', type: 'mc', pdf: '政治経済', re: /政治経済|政治・経済|政経/, time: 60 },
@@ -130,12 +132,12 @@ function hasAutoKey(info) { return info.type === 'mc' ? !!mcRows(info) : !!keySo
 
 /* ================= 全国平均点（本試験のみ・data/avg.js） ================= */
 const AVG = window.AVG || { data: {}, names: {}, full: {}, groups: [] };
-const AVG_OF = { IA: '数学ⅠA', IIB: '数学ⅡB・C', koku: '国語', lis: '英語リスニング', seikei: '政治・経済', geo: '地理', chi: '地学基礎', bio: '生物基礎' };
+const AVG_OF = { IA: '数学ⅠA', IIB: '数学ⅡB・C', koku: '国語', eng: '英語リーディング', lis: '英語リスニング', seikei: '政治・経済', geo: '地理', chi: '地学基礎', bio: '生物基礎' };
 const avgFull = n => AVG.full[n] || 100;
 const avgName = (n, y) => (AVG.names[n] || []).find(([u]) => y <= u)?.[1] || n;
 function examAvg(info) { // 追試験の平均点は公表されていない
   if (!info || info.kind !== '本') return null;
-  const n = info.sub === 'lis' && info.year <= 2020 ? '英語（リスニング旧）' : AVG_OF[info.sub]; const v = n && AVG.data[n]?.[info.year];
+  const n = info.sub === 'lis' && info.year <= 2020 ? '英語（リスニング旧）' : info.sub === 'eng' && info.year <= 2020 ? '英語（筆記）' : AVG_OF[info.sub]; const v = n && AVG.data[n]?.[info.year];
   return v == null ? null : { v, full: avgFull(n), name: avgName(n, info.year) };
 }
 const fmtAvg = v => v.toFixed(2).replace(/\.?0+$/, '');
@@ -1014,6 +1016,7 @@ function fmtDate(t) { const d = new Date(t); return `${d.getMonth() + 1}/${d.get
 function secLabel(sub, year, n) {
   if (sub === 'koku') return (year >= 2025 ? ['評論', '小説', '実用文', '古文', '漢文'] : ['評論', '小説', '古文', '漢文'])[n - 1] || `第${n}問`;
   if (sub === 'seikei') return `第${n}問（${year >= 2025 ? '公共，政経' : '旧課程'}）`;
+  if (sub === 'eng') return `第${n}問（${year >= 2025 ? '2025年度〜' : year >= 2021 ? '2021〜24年度' : 'センター'}）`;
   if (sub === 'lis') return `第${n}問（${year >= 2021 ? '共通テスト' : 'センター'}）`;
   if (sub === 'geo') return `第${n}問（${year >= 2025 ? '地理総合，探究' : '地理B'}）`;
   return `第${n}問`;
