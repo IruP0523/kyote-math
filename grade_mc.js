@@ -34,6 +34,12 @@
         groups.push({ nums, pts: +m[1], kind: 'all', ans: nums.map(x => Z(byNo[x][3])), label: '両方正解で' + m[1] + '点' });
         continue;
       }
+      if (/順不同/.test(a) && /つ全部正解のみ/.test(p)) { // 例: 40・41は順不同、42とあわせて3つ全部正解で4点（英語リーディング2025年度〜 第8問）
+        const un = same.filter(r => Z(r[3]) === a).map(r => r[0]), rest = same.filter(r => Z(r[3]) !== a);
+        const nums = same.map(r => r[0]); nums.forEach(x => used.add(x));
+        groups.push({ nums, pts: +p.match(/\d+/)[0], kind: 'mix_all', un, set: a.match(/\d/g), fixed: Object.fromEntries(rest.map(r => [r[0], Z(r[3])])), label: p0 });
+        continue;
+      }
       if (/順不同/.test(a)) {
         const set = a.match(/\d/g); const nums = same.map(r => r[0]); nums.forEach(x => used.add(x));
         const each = +p.match(/\d+/)[0];
@@ -73,13 +79,18 @@
           for (const n of g.nums) { const j = pool.indexOf(v(n)); if (j >= 0) { c++; pool.splice(j, 1); okByNo[n] = true; } else okByNo[n] = false; }
           ok = c === g.nums.length; got = g.kind === 'set_each' ? c * g.each : (ok ? g.pts : 0);
           break; }
+        case 'mix_all': {
+          const pool = [...g.set];
+          for (const n of g.nums) { if (g.un.includes(n)) { const j = pool.indexOf(v(n)); okByNo[n] = j >= 0; if (j >= 0) pool.splice(j, 1); } else okByNo[n] = v(n) === g.fixed[n]; }
+          ok = g.nums.every(n => okByNo[n]); got = ok ? g.pts : 0;
+          break; }
         case 'all': case 'all_part': case 'each_bonus': {
           const c = g.nums.filter((n, i) => v(n) === g.ans[i]).length; ok = c === g.nums.length;
           got = ok ? g.pts : g.kind === 'all_part' && c > 0 ? g.part : g.kind === 'each_bonus' ? c * g.each : 0;
           g.nums.forEach((n, i) => okByNo[n] = v(n) === g.ans[i]);
           break; }
       }
-      if (!(g.kind === 'set_each' || g.kind === 'set_all' || g.kind === 'all' || g.kind === 'all_part' || g.kind === 'each_bonus')) g.nums.forEach(n => okByNo[n] = ok);
+      if (!(g.kind === 'mix_all' || g.kind === 'set_each' || g.kind === 'set_all' || g.kind === 'all' || g.kind === 'all_part' || g.kind === 'each_bonus')) g.nums.forEach(n => okByNo[n] = ok);
       score += got; max += g.pts; per.push({ got, ok });
     }
     return { score, max, per, okByNo };
