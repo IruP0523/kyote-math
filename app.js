@@ -309,7 +309,7 @@ function show(id) { $$('.screen').forEach(s => s.classList.toggle('active', s.id
 async function openExam(id) {
   const info = examInfo(id);
   if (info.type === 'mc') { try { await loadSubject(info.sub); } catch { toast('データを読み込めませんでした'); return; } }
-  if (info.type === 'math') await loadScript(`data/mx_${id.split('_')[0]}.js`).catch(() => {});
+  if (info.type === 'math') await loadScript(mxFile(id)).catch(() => {});
   S.examId = id; S.info = info.type === 'math' ? applyMeta(info) : info; graded = null; cur = null;
   $('#exam-title').textContent = S.info.title;
   show('exam');
@@ -761,6 +761,7 @@ function renderSheet() {
 }
 
 /* ---- 数学の解説 ---- */
+const mxFile = id => { const [y, s] = id.split('_'); return `data/${s === 'JK' ? 'jkx' : 'mx'}_${y}.js`; }; // 解説データの場所
 const mxOf = id => (window.MX || {})[id];
 function mxSection(prob, sym, id = S.examId) {
   const secs = mxOf(id)?.[prob.n]; if (!secs) return -1;
@@ -794,7 +795,7 @@ function hasExplain(id) {
 async function openExplainBook(id, d, n) {
   const info = examInfo(id);
   if (info.type === 'math') {
-    await loadScript(`data/mx_${id.split('_')[0]}.js`).catch(() => {});
+    await loadScript(mxFile(id)).catch(() => {});
     const dais = Object.keys(mxOf(id) || {}).map(Number); if (!dais.length) { toast('解説はまだありません'); return; }
     return showMathExplain(id, d && dais.includes(+d) ? +d : dais[0], 0);
   }
@@ -1188,7 +1189,7 @@ async function renderRecords() {
       await loadSubject(info.sub).catch(() => {}); openExplainBook(id, (mcRows(info) || []).find(r => r[0] === +c.dataset.n)?.[1], c.dataset.n);
     });
     $$('.chip[data-w]', card).forEach(c => c.onclick = async () => {
-      await loadScript(`data/mx_${id.split('_')[0]}.js`).catch(() => {});
+      await loadScript(mxFile(id)).catch(() => {});
       const [q, k] = c.dataset.w.split(':'); const prob = getKey(id)?.problems.find(x => x.n === +q);
       if (prob) showMathExplain(id, prob.n, Math.max(0, mxSection(prob, [...k][0], id)));
     });
