@@ -179,5 +179,9 @@
   if (token()) run();
   // ほかの端末の変更を取り込むため、アプリに戻ってきたときと数分おきにも同期する
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(); else if (token()) { saveAllInk(); run(); } });
-  setInterval(() => { if (document.visibilityState === 'visible') run(); }, 5 * 60 * 1000);
+  const every = () => { // 書いている最中は避ける（まとめる処理で画面が引っかかるため）
+    if (document.visibilityState === 'visible') { if (Date.now() - lastPenT < 20000) { setTimeout(every, 20000); return; } run(); }
+    setTimeout(every, 5 * 60 * 1000);
+  };
+  setTimeout(every, 5 * 60 * 1000);
 })();
