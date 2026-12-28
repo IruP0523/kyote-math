@@ -213,6 +213,7 @@ function getKey(id) { const src = keySource(id); return src ? parseKey(src) : nu
 function applyMeta(info) { const k = getKey(info.id); if (k?.meta) { const m = k.meta; if (m.req) info.req = m.req; info.opt = m.opt || []; info.choose = m.choose || 0; } return info; }
 
 /* ================= 状態 ================= */
+const viewerEl = document.getElementById('viewer');
 const S = {
   examId: null, info: null, doc: '問題', pdf: null, pages: [], zoom: KV.get('zoom', 1),
   tool: 'pen', color: '#111111', width: 2.2, fingerDraw: false, // 指では書かない（ペン・マウスのみ）
@@ -340,7 +341,7 @@ function showLastResult() {
   const hist = KV.get('hist:' + S.examId, []); if (!hist.length) { toast('まだ採点した記録がありません'); return; }
   showResult(hist[hist.length - 1], graded?.note, hist.length - 1);
 }
-function backHome() { window.Lis?.close(); saveAllInk(); syncSoon(); timer.pause(); graded = null; S.examId = null; S.pdf = null; $('#pages').innerHTML = ''; S.pages = []; show('home'); renderHome(); }
+function backHome() { window.Lis?.close(); saveAllInk(); syncSoon(); timer.pause(); graded = null; S.examId = null; S.pdf = null; closePages(); show('home'); renderHome(); }
 
 /* ================= PDF ビューア ================= */
 function docKey() { return `${S.examId}_${S.doc}`; }
@@ -374,8 +375,7 @@ async function openDoc(doc) {
   const token = ++S.loadToken;
   S.doc = doc; S.undo = []; S.redo = [];
   $$('.doc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.doc === doc));
-  const pagesEl = $('#pages'); pagesEl.innerHTML = ''; S.pages = []; S.pdf = null;
-  observer.disconnect();
+  closePages(); S.pdf = null;
   const parts = await loadPdfParts(doc);
   if (token !== S.loadToken) return;
   $('#no-pdf').classList.toggle('hidden', parts.length > 0);
@@ -384,11 +384,13 @@ async function openDoc(doc) {
   for (const data of parts) {
     let pdf;
     try {
-      pdf = S.pdf = await pdfjsLib.getDocument({ data, ...PDF_OPTS }).promise;
-    } catch (e) { toast('PDFを開けませんでした'); console.error(e); return; }
+      const lt = pdfjsLib.getDocument({ data, ...PDF_OPTS }); openTasks.push(lt);
+      pdf = S.pdf = await lt.promise;
+    } catch (e) { if (token !== S.loadToken) return; toast('PDFを開けませんでした'); console.error(e); return; }
     if (token !== S.loadToken) return;
     for (let i = 1; i <= pdf.numPages; i++) {
-      const pg = await pdf.getPage(i); const vp = pg.getViewport({ scale: 1 });
+      const pg = await pdf.getPage(i).catch(() => null); if (token !== S.loadToken) return; if (!pg) { sizes.push({ w: 595, h: 842 }); continue; } // 読めないページがあっても番号がずれないように
+      const vp = pg.getViewport({ scale: 1 });
       sizes.push({ w: vp.width, h: vp.height, pdfPage: pg });
     }
   }
@@ -400,10 +402,28 @@ async function openDoc(doc) {
   if (token !== S.loadToken) return;
   sizes.forEach((sz, i) => addPageEl(sz, i, inks[i] || []));
   layout();
-  const pos = KV.get('scroll:' + docKey());
-  requestAnimationFrame(() => { const v = $('#viewer');
-    if (isHoriz()) v.scrollLeft = pos != null && typeof pos === 'object' ? pos.h * v.scrollWidth : (isRTL() ? v.scrollWidth : 0);
-    else if (pos != null) v.scrollTop = (typeof pos === 'object' ? pos.v : pos) * v.scrollHeight; });
+  restorePos(KV.get('scroll:' + docKey())); rememberView();
+}
+
+// 開いているPDFと描画中の処理を片付ける（残しておくとメモリが増えて動作が重くなる）
+const openTasks = [];
+function closePages() {
+  finishStroke(); endGesture(); observer.disconnect(); clearTimeout(posTimer);
+  for (const p of S.pages) releasePage(p);
+  S.pages = []; viewAnchor = null; $('#pages').innerHTML = '';
+  for (const t of openTasks.splice(0)) { try { Promise.resolve(t.destroy()).catch(() => {}); } catch {} }
+}
+// 見ている位置は「何ページ目のどこか」で覚える（拡大率や画面の大きさが変わってもずれない）
+let posTimer = 0;
+function savePos() {
+  if (!S.pages.length) return;
+  const a = anchorAt(); if (a) KV.set('scroll:' + S.pages[0].dk, { i: a.p.idx, fx: q4(a.fx), fy: q4(a.fy) });
+}
+function restorePos(pos) {
+  const v = $('#viewer');
+  if (pos && typeof pos === 'object' && 'i' in pos) { const p = S.pages[pos.i]; if (p) { const r = v.getBoundingClientRect(); restoreAnchor({ p, fx: pos.fx, fy: pos.fy, x: r.left + v.clientWidth / 2, y: r.top + v.clientHeight / 2 }); } return; }
+  if (isHoriz()) v.scrollLeft = pos != null && typeof pos === 'object' ? pos.h * v.scrollWidth : (isRTL() ? v.scrollWidth : 0); // 以前の形式
+  else if (pos != null) v.scrollTop = (typeof pos === 'object' ? pos.v : pos) * v.scrollHeight;
 }
 
 function addPageEl(sz, i, strokes) {
@@ -414,9 +434,10 @@ function addPageEl(sz, i, strokes) {
   const no = document.createElement('div'); no.className = 'pno'; no.textContent = i + 1;
   div.append(pc, ic, no);
   $('#pages').appendChild(div);
-  const page = { idx: i, div, pc, ic, ...sz, strokes, rendered: false, task: null, cssW: 0, cssH: 0 };
+  const page = { idx: i, div, pc, ic, ...sz, strokes, dk: docKey(), key: `${docKey()}:${i}`, visible: false, pdfW: 0, inkW: 0, task: null, cssW: 0, cssH: 0 };
   div._page = page;
   S.pages.push(page);
+  pc.width = pc.height = ic.width = ic.height = 0;
   attachInk(page);
   observer.observe(div);
   return page;
@@ -430,24 +451,57 @@ const isRTL = () => curSk() === 'koku';
 function isHoriz() { return KV.get(horizKey(), ['koku', 'IA', 'IIB'].includes(curSk())); }
 function updateHorizBtn() { const b = $('#btn-horiz'); if (b) b.textContent = isHoriz() ? '⇅ 縦並び' : '⇄ 横並び'; }
 function baseWidth() { const v = $('#viewer'); return Math.min(v.clientWidth - 16, 1100); }
-function layout() {
-  const bw = baseWidth(); const hz = isHoriz(); const v = $('#viewer');
+// 画面上の点が、どのページのどこ（0〜1）に当たるか。点を省くと画面の中央
+function anchorAt(x, y) {
+  const v = $('#viewer'), vr = v.getBoundingClientRect();
+  x ??= vr.left + v.clientWidth / 2; y ??= vr.top + v.clientHeight / 2;
+  let best = null, bd = Infinity;
+  for (const p of S.pages) {
+    const r = p.div.getBoundingClientRect(); if (!r.width) continue;
+    const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+    if (d < bd) { bd = d; best = { p, fx: (x - r.left) / r.width, fy: (y - r.top) / r.height, x, y }; if (!d) break; }
+  }
+  return best;
+}
+// anchorAt で覚えた場所が、画面の (a.x, a.y) に来るようにスクロールする
+function restoreAnchor(a) {
+  if (!a) return; const v = $('#viewer'), r = a.p.div.getBoundingClientRect(); if (!r.width) return;
+  v.scrollLeft += r.left + a.fx * r.width - a.x; v.scrollTop += r.top + a.fy * r.height - a.y;
+}
+let laidH = 0, laidW = 0;
+function layout(anchor) {
+  const v = $('#viewer'); if (!v.clientWidth || !v.clientHeight) return; // 画面に出ていないとき
+  const bw = baseWidth(); const hz = isHoriz(); laidW = v.clientWidth; laidH = v.clientHeight;
   $('#pages').classList.toggle('horiz', hz); $('#pages').classList.toggle('ltr', hz && !isRTL()); updateHorizBtn();
   const bh = Math.max(200, v.clientHeight - 28);
   for (const p of S.pages) {
-    if (hz) { p.cssH = Math.round(bh * S.zoom); p.cssW = Math.round(p.cssH * p.w / p.h); p.div.style.order = isRTL() ? S.pages.length - p.idx : p.idx; }
-    else { p.cssW = Math.round(bw * S.zoom); p.cssH = Math.round(p.cssW * p.h / p.w); p.div.style.order = ''; }
-    p.div.style.width = p.cssW + 'px'; p.div.style.height = p.cssH + 'px';
-    if (p.rendered) { p.rendered = false; if (p.visible) renderPage(p); }
+    let w, h;
+    if (hz) { h = Math.round(bh * S.zoom); w = Math.round(h * p.w / p.h); } else { w = Math.round(bw * S.zoom); h = Math.round(w * p.h / p.w); }
+    p.div.style.order = hz ? (isRTL() ? S.pages.length - p.idx : p.idx) : '';
+    if (w === p.cssW && h === p.cssH) continue;
+    p.cssW = w; p.cssH = h; p.div.style.width = w + 'px'; p.div.style.height = h + 'px';
+    if (p.task) { try { p.task.cancel(); } catch {} }
   }
+  restoreAnchor(anchor);
+  queueRender(140); // 大きさは今すぐ変え（画像は引き伸ばし）、くっきり描き直すのは動きが止まってから
+}
+// 画面の大きさが変わった（回転・マーク欄の開閉など）。見ていた場所を保ったまま並べ直す
+let viewAnchor = null;
+function relayout() {
+  if (!S.examId || !S.pages.length) return;
+  if (active || gesture) { setTimeout(relayout, 300); return; }
+  const v = $('#viewer'); if (!v.clientWidth || (v.clientWidth === laidW && v.clientHeight === laidH)) return;
+  const a = viewAnchor && S.pages[viewAnchor.i]; const r = v.getBoundingClientRect();
+  layout(a ? { p: a, fx: viewAnchor.fx, fy: viewAnchor.fy, x: r.left + v.clientWidth / 2, y: r.top + v.clientHeight / 2 } : null);
 }
 
 const observer = new IntersectionObserver(entries => {
   for (const en of entries) {
     const p = en.target._page; if (!p) continue;
     p.visible = en.isIntersecting;
-    if (en.isIntersecting) renderPage(p); else releasePage(p);
+    if (!p.visible && active?.page !== p) releasePage(p);
   }
+  queueRender(0);
 }, { root: document.getElementById('viewer'), rootMargin: '60%' });
 
 function canvasScale(p) {
@@ -456,39 +510,71 @@ function canvasScale(p) {
   if (p.cssW * p.cssH * dpr * dpr > maxPx) dpr = Math.sqrt(maxPx / (p.cssW * p.cssH));
   return dpr;
 }
-async function renderPage(p) {
-  if (p.rendered) return; p.rendered = true;
-  const dpr = canvasScale(p);
-  p.ic.width = Math.round(p.cssW * dpr); p.ic.height = Math.round(p.cssH * dpr); p.inkDpr = dpr;
-  redrawInk(p);
-  if (p.blank || !p.pdfPage) { p.pc.width = 1; p.pc.height = 1; return; }
-  if (p.task) { try { p.task.cancel(); } catch {} }
-  const c = document.createElement('canvas');
-  const vp = p.pdfPage.getViewport({ scale: p.cssW / p.w * dpr });
-  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
-  p.task = p.pdfPage.render({ canvasContext: c.getContext('2d'), viewport: vp });
+/* 描画は1ページずつ、画面の中央に近い順に行う。書いている間・拡大縮小の間は止めて、操作を優先する */
+let renderT = 0, renderDue = 0, rendering = false;
+function queueRender(ms) {
+  const due = performance.now() + ms;
+  if (renderT && ms < 100 && renderDue > due) return; // 拡大直後の待ち時間は縮めない
+  clearTimeout(renderT); renderDue = due; renderT = setTimeout(() => { renderT = 0; pump(); }, ms);
+}
+const busyDrawing = () => !!active || !!gesture;
+function nextPage() {
+  const v = $('#viewer').getBoundingClientRect(), x = v.left + v.width / 2, y = v.top + v.height / 2;
+  let best = null, bd = Infinity;
+  for (const p of S.pages) {
+    if (!p.visible || !p.cssW || (p.pdfW === p.cssW && (p.inkW === p.cssW || !p.strokes.length))) continue;
+    const r = p.div.getBoundingClientRect();
+    const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+async function pump() {
+  if (rendering) return; rendering = true;
   try {
-    await p.task.promise;
-    if (!p.rendered) return;
-    p.pc.width = c.width; p.pc.height = c.height; p.pc.getContext('2d').drawImage(c, 0, 0);
-  } catch (e) { if (e?.name !== 'RenderingCancelledException') console.error(e); }
-  finally { p.task = null; c.width = c.height = 0; }
+    while (!renderT) {
+      if (busyDrawing()) { queueRender(120); break; }
+      const p = nextPage(); if (!p) break;
+      if (p.strokes.length) ensureInk(p);
+      if (p.pdfW !== p.cssW) await renderPdf(p);
+      await new Promise(r => setTimeout(r, 0));
+    }
+  } finally { rendering = false; }
+}
+async function renderPdf(p) {
+  const w = p.cssW;
+  if (p.blank || !p.pdfPage) { p.pdfW = w; return; }
+  const c = document.createElement('canvas'); c.className = 'pdfc';
+  const vp = p.pdfPage.getViewport({ scale: w / p.w * canvasScale(p) });
+  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const task = p.task = p.pdfPage.render({ canvasContext: c.getContext('2d'), viewport: vp });
+  task.onContinue = go => { const step = () => p.task === task && busyDrawing() ? setTimeout(step, 60) : go(); step(); };
+  let ok = false;
+  try { await task.promise; ok = p.visible && p.cssW === w && p.div.isConnected; if (ok || (p.visible && !p.pdfW)) ok = true; }
+  catch (e) { if (e?.name !== 'RenderingCancelledException') { console.error(e); p.pdfW = w; } }
+  if (p.task === task) p.task = null;
+  if (!ok) { c.width = c.height = 0; return; }
+  const old = p.pc; old.replaceWith(c); old.width = old.height = 0; p.pc = c; p.pdfW = w; // 描き終えた画像と入れ替える（ちらつかない）
+}
+// 書き込み用のcanvasを今の大きさに合わせる（書き込みのないページは、書き始めるまで作らない）
+function ensureInk(p) {
+  if (p.inkW === p.cssW) return;
+  p.inkDpr = canvasScale(p); p.ic.width = Math.round(p.cssW * p.inkDpr); p.ic.height = Math.round(p.cssH * p.inkDpr); p.inkW = p.cssW;
+  redrawInk(p);
 }
 function releasePage(p) {
-  if (!p.rendered) return; p.rendered = false;
   if (p.task) { try { p.task.cancel(); } catch {} }
-  p.pc.width = p.pc.height = 0; p.ic.width = p.ic.height = 0;
+  if (p.pdfW) { try { p.pdfPage?.cleanup(); } catch {} }
+  p.pdfW = p.inkW = 0; p.pc.width = p.pc.height = 0; p.ic.width = p.ic.height = 0;
 }
 
-function setZoom(z, anchor) {
-  const v = $('#viewer');
-  z = Math.max(0.5, Math.min(4, z));
-  const old = S.zoom; if (Math.abs(z - old) < 0.001) return;
-  const rect = v.getBoundingClientRect();
-  const ax = anchor ? anchor.x - rect.left : v.clientWidth / 2, ay = anchor ? anchor.y - rect.top : v.clientHeight / 2;
-  const cx = v.scrollLeft + ax, cy = v.scrollTop + ay, r = z / old;
-  S.zoom = z; KV.set('zoom', z); layout();
-  v.scrollLeft = cx * r - ax; v.scrollTop = cy * r - ay;
+let zoomSaveT = 0;
+const clampZoom = z => Math.max(0.5, Math.min(4, z));
+function setZoom(z, at) {
+  z = clampZoom(z); if (Math.abs(z - S.zoom) < 0.001) return;
+  const a = anchorAt(at?.x, at?.y);
+  S.zoom = z; clearTimeout(zoomSaveT); zoomSaveT = setTimeout(() => KV.set('zoom', S.zoom), 400);
+  layout(a);
 }
 
 /* ================= 手書き ================= */
@@ -523,36 +609,59 @@ function drawSeg(ctx, s, k, i) {
   ctx.stroke();
 }
 function inkCtx(p) { return p.ctx || (p.ctx = p.ic.getContext('2d', { desynchronized: true })); }
+// 線を囲む範囲 [x0,y0,x1,y1]（消しゴムの当たり判定と、部分的な描き直しに使う）
+const boxes = new WeakMap();
+function strokeBox(s) {
+  let b = boxes.get(s); if (b) return b;
+  b = [Infinity, Infinity, -Infinity, -Infinity]; const q = s.pts;
+  for (let i = 0; i < q.length; i += 3) { if (q[i] < b[0]) b[0] = q[i]; if (q[i] > b[2]) b[2] = q[i]; if (q[i + 1] < b[1]) b[1] = q[i + 1]; if (q[i + 1] > b[3]) b[3] = q[i + 1]; }
+  const m = s.w * (s.t === 'hl' ? 7 : 1.6) / 1200 + 0.002; b = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
+  boxes.set(s, b); return b;
+}
+// 範囲 b の中だけを描き直す
+function redrawBox(p, b) {
+  if (!p.inkW) return; const ctx = inkCtx(p), k = p.inkW, f = k * p.inkDpr;
+  const x0 = Math.floor(b[0] * f), y0 = Math.floor(b[1] * f), x1 = Math.ceil(b[2] * f), y1 = Math.ceil(b[3] * f);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip(); ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0);
+  for (const s of p.strokes) { const c = strokeBox(s); if (c[0] <= b[2] && c[2] >= b[0] && c[1] <= b[3] && c[3] >= b[1]) drawStroke(ctx, s, k); }
+  ctx.restore();
+}
 function redrawInk(p, extra) {
-  if (!p.ic.width) return;
+  if (!p.inkW) return;
   const ctx = inkCtx(p);
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, p.ic.width, p.ic.height);
   ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0);
-  const k = p.cssW;
+  const k = p.inkW;
   for (const s of p.strokes) drawStroke(ctx, s, k);
   if (extra) drawStroke(ctx, extra, k);
 }
 
 const saveTimers = {};
 function saveInk(p) {
-  const key = `${docKey()}:${p.idx}`;
+  const key = p.key;
   clearTimeout(saveTimers[key]);
-  saveTimers[key] = setTimeout(() => { delete saveTimers[key]; const go = () => { if (active) return saveInk(p); inkPut(key, p.strokes); }; window.requestIdleCallback ? requestIdleCallback(go, { timeout: 2000 }) : go(); }, 1000);
+  saveTimers[key] = setTimeout(() => { delete saveTimers[key]; if (active) return saveInk(p); inkPut(key, p.strokes); }, 1000);
 }
 function saveAllInk() {
-  for (const k of Object.keys(saveTimers)) { clearTimeout(saveTimers[k]); delete saveTimers[k]; }
-  if (!S.examId) return;
-  for (const p of S.pages) inkPut(`${docKey()}:${p.idx}`, p.strokes);
-  const v = $('#viewer'); if (v.scrollHeight && S.pages.length) KV.set('scroll:' + docKey(), isHoriz() ? { h: v.scrollLeft / v.scrollWidth } : v.scrollTop / v.scrollHeight);
+  const wait = new Set(Object.keys(saveTimers));
+  for (const k of wait) { clearTimeout(saveTimers[k]); delete saveTimers[k]; }
+  for (const p of S.pages) if (wait.has(p.key)) inkPut(p.key, p.strokes); // 変わったページだけ
+  if (S.examId) savePos();
 }
 
 let active = null;   // 描画中のストローク
 let lastPenT = 0;    // 最後にペンが触れた時刻（手のひら誤反応の防止用）
-const penBusy = () => !!active || Date.now() - lastPenT < 400;
-function inking(on) { viewerEl.classList.toggle('inking', on); } // 書いている間は手のひらでスクロールしない
+const penBusy = () => !!active || Date.now() - lastPenT < 500;
+// 書いている間に手のひらで画面が動いたら、元の位置に戻して止める
+let lock = null, lockT = 0;
+function inking(on) {
+  clearTimeout(lockT);
+  if (on) { if (!lock) lock = { l: viewerEl.scrollLeft, t: viewerEl.scrollTop }; }
+  else lockT = setTimeout(() => { lock = null; viewerEl.classList.remove('inking'); }, 300);
+}
 let gesture = null;  // 2本指ジェスチャー
 function canDraw(e) {
-  if (gesture) return false;
   if (e.pointerType === 'pen' || e.pointerType === 'mouse') return true;
   return false; // 指・手のひらでは書けない
 }
@@ -569,22 +678,25 @@ function attachInk(p) {
     if (!canDraw(e)) return;
     if (e.button && e.button !== 0) return;
     e.preventDefault();
-    c.setPointerCapture(e.pointerId);
+    finishStroke(); endGesture(); // 前の操作が終わりきっていなければ片付ける（ペンを優先）
+    try { c.setPointerCapture(e.pointerId); } catch {}
+    ensureInk(p);
     if (e.pointerType === 'pen') lastPenT = Date.now();
     inking(true);
     const rect = p.ic.getBoundingClientRect();
-    if (S.tool === 'eraser' || e.button === 5) { active = { page: p, erase: true, id: e.pointerId, removed: [], rect }; eraseAt(p, e); return; }
+    if (S.tool === 'eraser' || e.button === 5) { active = { page: p, erase: true, id: e.pointerId, pen: e.pointerType === 'pen', t: Date.now(), removed: [], rect }; eraseAt(p, e); return; }
     const [x, y, pr] = localPt(p, e, rect);
     const col = S.tool === 'hl' && S.color === '#111111' ? '#ffd400' : S.color;
-    active = { page: p, id: e.pointerId, rect, s: { id: strokeSeq++, t: S.tool, c: col, w: S.width, pts: [x, y, pr] } };
+    active = { page: p, id: e.pointerId, pen: e.pointerType === 'pen', t: Date.now(), rect, s: { id: strokeSeq++, t: S.tool, c: col, w: S.width, pts: [x, y, pr] } };
     if (S.tool === 'pen') { const ctx = inkCtx(p); ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0); }
   });
   c.addEventListener('pointermove', e => {
     if (!active || active.id !== e.pointerId || active.page !== p) return;
+    if (e.pointerType === 'mouse' && !e.buttons) { finishStroke(); return; }
     e.preventDefault();
-    if (e.pointerType === 'pen') lastPenT = Date.now();
-    if (active.erase) { eraseAt(p, e); return; }
+    active.t = Date.now(); if (e.pointerType === 'pen') lastPenT = active.t;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    if (active.erase) { for (const ev of (evs.length ? evs : [e])) eraseAt(p, ev); return; }
     const s = active.s; const ctx = inkCtx(p); const pen = s.t === 'pen';
     if (pen) { ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = s.c; }
     for (const ev of (evs.length ? evs : [e])) {
@@ -592,38 +704,48 @@ function attachInk(p) {
       const n = s.pts.length; const dx = x - s.pts[n - 3], dy = y - s.pts[n - 2];
       if (dx * dx + dy * dy < 4e-8) continue;
       s.pts.push(x, y, q2(s.pts[n - 1] * 0.65 + pr * 0.35));
-      if (pen) drawSeg(ctx, s, p.cssW, s.pts.length - 3);
+      if (pen) drawSeg(ctx, s, p.inkW, s.pts.length - 3);
     }
     if (pen) ctx.restore();
-    if (s.t === 'hl' && !active.raf) active.raf = requestAnimationFrame(() => { if (active) { active.raf = 0; redrawInk(p, active.s); } });
+    if (s.t === 'hl' && !active.raf) active.raf = requestAnimationFrame(() => { if (active) { active.raf = 0; drawLive(p, active); } });
   });
-  const end = e => {
-    if (!active || active.id !== e.pointerId || active.page !== p) return;
-    const a = active; active = null;
-    if (e.pointerType === 'pen') lastPenT = Date.now();
-    setTimeout(() => { if (!active) inking(false); }, 350);
-    if (a.raf) cancelAnimationFrame(a.raf);
-    if (a.erase) { if (a.removed.length) pushOp({ type: 'del', page: p.idx, strokes: a.removed }); return; }
-    if (e.type === 'pointercancel' && a.s.pts.length < 9) { redrawInk(p); return; }
-    p.strokes.push(a.s); if (a.s.t !== 'pen' || a.s.pts.length === 3) redrawInk(p); saveInk(p); // ペンは描きながら表示済み
-    pushOp({ type: 'add', page: p.idx, strokes: [a.s] });
-  };
-  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
 }
+// マーカーを引いている間は、それまでの書き込みを1枚の画像にしておき、その上に重ねる（書き込みが多くても重くならない）
+function drawLive(p, a) {
+  if (!a.snap && p.strokes.length) { a.snap = document.createElement('canvas'); a.snap.width = p.ic.width; a.snap.height = p.ic.height; a.snap.getContext('2d').drawImage(p.ic, 0, 0); }
+  const ctx = inkCtx(p); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, p.ic.width, p.ic.height);
+  if (a.snap) ctx.drawImage(a.snap, 0, 0);
+  ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0); drawStroke(ctx, a.s, p.inkW);
+}
+// 書き終わり。ペンを離した合図のほか、合図が届かなかったときの後片付けにも使う（書いた線は残す）
+function finishStroke(cancelled) {
+  if (!active) return;
+  const a = active, p = a.page; active = null; inking(false);
+  if (a.raf) cancelAnimationFrame(a.raf);
+  if (a.erase) { if (a.eraf) { cancelAnimationFrame(a.eraf); redrawBox(p, a.dirty); } if (a.removed.length) pushOp({ type: 'del', page: p.idx, strokes: a.removed }); return; }
+  if (cancelled && a.s.pts.length < 9) { redrawInk(p); return; }
+  p.strokes.push(a.s); if (a.s.t === 'hl') drawLive(p, a); else if (a.s.pts.length === 3) { const ctx = inkCtx(p); ctx.setTransform(p.inkDpr, 0, 0, p.inkDpr, 0, 0); drawStroke(ctx, a.s, p.inkW); }
+  if (a.snap) a.snap.width = a.snap.height = 0;
+  saveInk(p); pushOp({ type: 'add', page: p.idx, strokes: [a.s] });
+  if (!p.visible) releasePage(p);
+}
+const penEnd = e => { if (!active || active.id !== e.pointerId) return; if (e.pointerType === 'pen') lastPenT = Date.now(); finishStroke(e.type === 'pointercancel'); };
+for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, penEnd, true);
+window.addEventListener('blur', () => { finishStroke(); endGesture(); });
+document.addEventListener('visibilitychange', () => { finishStroke(); endGesture(); }, true);
 function eraseAt(p, e) {
-  const [x, y] = localPt(p, e, active?.rect); const r = 14 / p.cssW; const r2 = r * r;
-  const keep = [];
+  const a = active, [x, y] = localPt(p, e, a.rect); const r = 14 / p.cssW, r2 = r * r, keep = [];
   for (const s of p.strokes) {
-    let hit = false; const pts = s.pts; const rr = s.t === 'hl' ? r2 * 4 : r2;
-    for (let i = 0; i < pts.length; i += 3) { const dx = pts[i] - x, dy = pts[i + 1] - y; if (dx * dx + dy * dy < rr) { hit = true; break; } }
-    if (hit) active.removed.push(s); else keep.push(s);
+    let hit = false; const m = s.t === 'hl' ? 2 : 1, b = strokeBox(s);
+    if (x > b[0] - r * m && x < b[2] + r * m && y > b[1] - r * m && y < b[3] + r * m) {
+      const pts = s.pts, rr = r2 * m * m;
+      for (let i = 0; i < pts.length; i += 3) { const dx = pts[i] - x, dy = pts[i + 1] - y; if (dx * dx + dy * dy < rr) { hit = true; break; } }
+    }
+    if (hit) { a.removed.push(s); a.dirty = a.dirty ? [Math.min(a.dirty[0], b[0]), Math.min(a.dirty[1], b[1]), Math.max(a.dirty[2], b[2]), Math.max(a.dirty[3], b[3])] : b.slice(); } else keep.push(s);
   }
-  if (keep.length !== p.strokes.length) { p.strokes = keep; redrawInk(p); saveInk(p); }
-}
-function cancelActive() {
-  if (!active) return; const p = active.page;
-  if (active.erase && active.removed.length) { p.strokes.push(...active.removed); saveInk(p); }
-  active = null; inking(false); redrawInk(p);
+  if (keep.length === p.strokes.length) return;
+  p.strokes = keep; saveInk(p);
+  if (!a.eraf) a.eraf = requestAnimationFrame(() => { a.eraf = 0; redrawBox(p, a.dirty); a.dirty = null; });
 }
 function pushOp(op) { S.undo.push(op); if (S.undo.length > 300) S.undo.shift(); S.redo = []; }
 function applyOp(op, inverse) {
@@ -631,19 +753,31 @@ function applyOp(op, inverse) {
   const add = (op.type === 'add') !== inverse;
   if (add) p.strokes.push(...op.strokes);
   else { const ids = new Set(op.strokes.map(s => s.id)); p.strokes = p.strokes.filter(s => !ids.has(s.id)); }
+  if (add) ensureInk(p);
   redrawInk(p); saveInk(p);
-  p.div.scrollIntoView({ block: 'nearest' });
+  const r = p.div.getBoundingClientRect(), v = viewerEl.getBoundingClientRect(); // まったく見えていないページのときだけ動かす
+  if (r.right <= v.left || r.left >= v.right || r.bottom <= v.top || r.top >= v.bottom) p.div.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
-function undo() { const op = S.undo.pop(); if (!op) return; applyOp(op, true); S.redo.push(op); }
-function redo() { const op = S.redo.pop(); if (!op) return; applyOp(op, false); S.undo.push(op); }
+function undo() { finishStroke(); const op = S.undo.pop(); if (!op) return; applyOp(op, true); S.redo.push(op); }
+function redo() { finishStroke(); const op = S.redo.pop(); if (!op) return; applyOp(op, false); S.undo.push(op); }
 
 // iPadのApple Pencilでスクロールしないように（ペンのみモード時）
 $('#pages').addEventListener('touchstart', e => {
   if ([...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault();
 }, { passive: false });
 // 書いている最中・直後の指や手のひらは無視（ページが動いたり、拡大されたり、線が消えたりしないように）
-const viewerEl = document.getElementById('viewer');
 const blockPalm = e => { if (penBusy() && ![...e.changedTouches].some(t => t.touchType === 'stylus') && e.cancelable) e.preventDefault(); };
+viewerEl.addEventListener('touchstart', e => {
+  // ペンが触れていないのに「書いている途中」のままなら、離した合図が抜けている。固まらないように終わらせる（touchType は Safari のみ）
+  const ts = [...e.touches];
+  if (active && active.pen && ts.length && 'touchType' in ts[0] ? !ts.some(t => t.touchType === 'stylus') : active && Date.now() - active.t > 5000) finishStroke();
+  if (gesture && ts.length === 1) endGesture();
+}, { passive: true, capture: true });
+viewerEl.addEventListener('scroll', () => {
+  if (lock) { if (Math.abs(viewerEl.scrollLeft - lock.l) + Math.abs(viewerEl.scrollTop - lock.t) > 1) { viewerEl.classList.add('inking'); viewerEl.scrollLeft = lock.l; viewerEl.scrollTop = lock.t; } return; }
+  clearTimeout(posTimer); posTimer = setTimeout(() => { if (S.examId && S.pages.length && !gesture) { rememberView(); savePos(); } }, 250);
+}, { passive: true });
+function rememberView() { const v = $('#viewer'); if (v.clientWidth !== laidW || v.clientHeight !== laidH) return; const a = anchorAt(); if (a) viewAnchor = { i: a.p.idx, fx: a.fx, fy: a.fy }; }
 viewerEl.addEventListener('touchstart', blockPalm, { passive: false, capture: true });
 viewerEl.addEventListener('touchmove', e => { if (active && e.cancelable) e.preventDefault(); }, { passive: false, capture: true });
 
@@ -653,29 +787,31 @@ viewerEl.addEventListener('touchstart', e => {
   if (e.touches.length !== 2 || [...e.touches].some(t => t.touchType === 'stylus')) return;
   e.preventDefault();
   if (penBusy()) return; // 書いている手のひら＋指をピンチと誤認しない
-  const t = tinfo(e.touches); const r = viewerEl.getBoundingClientRect();
-  gesture = { t0: t, s: 1, ox: viewerEl.scrollLeft + t.x - r.left, oy: viewerEl.scrollTop + t.y - r.top, sl: viewerEl.scrollLeft, st: viewerEl.scrollTop };
-  const pg = $('#pages'); pg.style.transformOrigin = `${gesture.ox}px ${gesture.oy}px`;
+  if (!S.pages.length) return;
+  endGesture();
+  const t = tinfo(e.touches), r = viewerEl.getBoundingClientRect(), sl = viewerEl.scrollLeft, st = viewerEl.scrollTop;
+  gesture = { t0: t, t, s: 1, sl, st, a: anchorAt(t.x, t.y), raf: 0 };
+  const pg = $('#pages'); pg.style.transformOrigin = `${sl + t.x - r.left}px ${st + t.y - r.top}px`; pg.style.willChange = 'transform';
 }, { passive: false });
 viewerEl.addEventListener('touchmove', e => {
   if (!gesture || e.touches.length < 2) return;
-  e.preventDefault();
-  const t = tinfo(e.touches);
-  const s = Math.max(0.5 / S.zoom, Math.min(4 / S.zoom, t.d / gesture.t0.d));
-  gesture.s = s; gesture.t = t;
-  $('#pages').style.transform = `translate(${t.x - gesture.t0.x}px, ${t.y - gesture.t0.y}px) scale(${s})`;
+  if (e.cancelable) e.preventDefault();
+  const g = gesture; g.t = tinfo(e.touches);
+  g.s = Math.max(0.5 / S.zoom, Math.min(4 / S.zoom, g.t.d / g.t0.d));
+  if (!g.raf) g.raf = requestAnimationFrame(() => { g.raf = 0; if (gesture !== g) return; // 1画面につき1回だけ動かす
+    $('#pages').style.transform = `translate(${g.t.x - g.t0.x + viewerEl.scrollLeft - g.sl}px, ${g.t.y - g.t0.y + viewerEl.scrollTop - g.st}px) scale(${g.s})`; });
 }, { passive: false });
-const endGesture = e => {
-  if (!gesture || e.touches.length >= 2) return;
-  const g = gesture; gesture = null;
-  const pg = $('#pages'); pg.style.transform = ''; pg.style.transformOrigin = '';
-  const t = g.t || g.t0; const r = viewerEl.getBoundingClientRect();
-  const old = S.zoom; const z = Math.max(0.5, Math.min(4, old * g.s)); const k = z / old;
-  if (Math.abs(k - 1) > 0.01) { S.zoom = z; KV.set('zoom', z); layout(); }
-  viewerEl.scrollLeft = g.ox * k - (t.x - r.left);
-  viewerEl.scrollTop = g.oy * k - (t.y - r.top);
-};
-viewerEl.addEventListener('touchend', endGesture); viewerEl.addEventListener('touchcancel', endGesture);
+function endGesture() {
+  if (!gesture) return;
+  const g = gesture; gesture = null; cancelAnimationFrame(g.raf);
+  const pg = $('#pages'); pg.style.transform = pg.style.transformOrigin = pg.style.willChange = '';
+  viewerEl.scrollLeft = g.sl; viewerEl.scrollTop = g.st;
+  const a = g.a && { ...g.a, x: g.t.x, y: g.t.y }; // つまんだ場所が、離した指の下に来るように
+  if (Math.abs(g.s - 1) > 0.01) { S.zoom = clampZoom(S.zoom * g.s); KV.set('zoom', S.zoom); layout(a); } else restoreAnchor(a);
+}
+const onPinchEnd = e => { if (gesture && e.touches.length < 2) endGesture(); };
+for (const t of ['touchend', 'touchcancel']) window.addEventListener(t, onPinchEnd, true);
+document.addEventListener('gesturestart', e => { if (S.examId) e.preventDefault(); }, { passive: false }); // iPadの画面全体の拡大を止める
 // トラックパッド・Ctrl+ホイール
 viewerEl.addEventListener('wheel', e => {
   if (!e.ctrlKey) return; e.preventDefault();
@@ -1254,9 +1390,7 @@ function bind() {
   $('#zoom-in').onclick = () => setZoom(S.zoom * 1.25);
   $('#zoom-out').onclick = () => setZoom(S.zoom / 1.25);
   $('#btn-horiz').onclick = () => {
-    const v = $('#viewer'); const was = isHoriz();
-    KV.set(horizKey(), !was); layout();
-    requestAnimationFrame(() => { if (!was) v.scrollLeft = isRTL() ? v.scrollWidth : 0; else v.scrollTop = 0; });
+    const a = anchorAt(); KV.set(horizKey(), !isHoriz()); layout(a); // 見ていたページのまま切り替える
   };
   $('#btn-addpage').onclick = () => {
     const k = 'extra:' + docKey(); KV.set(k, KV.get(k, 0) + 1);
@@ -1293,7 +1427,7 @@ function bind() {
     const k = m[e.key] || (/^[0-9a-h\-±]$/.test(e.key) ? e.key : null);
     if (k) { e.preventDefault(); typeKey(k); }
   });
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (S.examId) layout(); }, 200); });
+  let rz; new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(relayout, 120); }).observe(viewerEl);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveAllInk(); });
   window.addEventListener('pagehide', saveAllInk);
   setFingerMode(S.fingerDraw);
