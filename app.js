@@ -104,6 +104,8 @@ function parseFileName(name) {
     const jy = n.match(/(\d{4})/), jk = n.match(/(本試|追試|試行)/), jd = n.match(/(問題|解答|正解|正答)/);
     return jy && jk && jd ? { id: `${jy[1]}_JK_${jk[1][0]}`, doc: jd[1] === '問題' ? '問題' : '解答' } : null;
   }
+  const le = n.match(/(\d{4})_listening_(main|supplementary)_(question|answer|script|full)\.(pdf|mp3)$/i); // 例: 2026_listening_supplementary_full.mp3
+  if (le) return { id: `lis_${le[1]}_${/main/i.test(le[2]) ? '本' : '追'}`, doc: { question: '問題', answer: '解答', script: 'スクリプト', full: '音声' }[le[3].toLowerCase()] };
   const y = n.match(/(\d{4})/), k = n.match(/(本試|追試)/);
   if (y && k && SUBJ.lis.re.test(n)) { // リスニングは 問題・解答・スクリプト・音声。大問ごとに分かれた解答・スクリプト（第1問〜第4問）にも対応
     const part = n.match(/第(\d)問/), ld = /\.(mp3|m4a|wav)$/i.test(n) || /音声/.test(n) ? '音声' : /スクリプト/.test(n) ? 'スクリプト' : (n.match(/(問題|解答)/) || [])[1];
